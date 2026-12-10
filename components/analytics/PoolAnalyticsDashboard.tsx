@@ -719,9 +719,11 @@ export default function PoolAnalyticsDashboard({ initialPoolId }: PoolAnalyticsD
                         <span className="font-medium">
                           {(() => {
                             const selectedPool = pools.find(p => p.id === selectedPoolId);
-                            const memberCount = selectedPool?.memberCount ?? 1;
-                            return (analytics.expectedReturn / (analytics.totalSaved / memberCount)).toFixed(1);
-                          })()}x
+                            const memberCount = selectedPool?.memberCount || 1;
+                            const avgContributed = analytics.totalSaved / memberCount;
+                            if (!avgContributed || avgContributed <= 0) return '—';
+                            return `${(analytics.expectedReturn / avgContributed).toFixed(1)}x`;
+                          })()}
                         </span>
                       </div>
                     </div>
@@ -833,9 +835,10 @@ export default function PoolAnalyticsDashboard({ initialPoolId }: PoolAnalyticsD
         </TabsContent>
       </Tabs>
 
-      <div className="flex justify-between mt-6">
-        <Button variant="outline">Export as PDF</Button>
-        <Button variant="outline">Share Report</Button>
+      <div className="flex justify-end mt-6">
+        <Button variant="outline" onClick={() => window.print()}>
+          Print / Save Report as PDF
+        </Button>
       </div>
     </div>
   );
@@ -863,7 +866,7 @@ function generateProjectedData(
   
   // Month order for simple progression
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const monthIndex = months.indexOf(currentMonth);
+  let monthIndex = Math.max(0, months.indexOf(currentMonth));
   
   const projectedData = [];
   
@@ -873,8 +876,8 @@ function generateProjectedData(
     // If we exceed week 4, move to next month
     if (weekNum > 4) {
       weekNum = 1;
-      const nextMonthIndex = (monthIndex + 1) % 12;
-      currentMonth = months[nextMonthIndex];
+      monthIndex = (monthIndex + 1) % 12;
+      currentMonth = months[monthIndex];
     }
     
     const periodLabel = `${currentMonth} Week ${weekNum}`;

@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { TransactionStatus, TransactionType } from '../../../../../types/payment';
-import { PoolMemberRole } from '../../../../../types/pool';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { findPoolById, isPoolMember, isPoolAdmin } from '../../../../../lib/auth/pool-access';
 import connectToDatabase from '../../../../../lib/db/connect';
 import { getPaymentModel, generatePaymentId } from '../../../../../lib/db/models/payment';
 import { getPoolModel } from '../../../../../lib/db/models/pool';
-import { getPaymentProvider } from '../../../../../lib/payments/providers/stripe';
-import { isStripeConfigured } from '../../../../../lib/stripe/client';
 import { writeServerAuditLog } from '../../../../../lib/audit-server';
 import { AuditLogType } from '../../../../../types/audit';
 
-interface EscrowReleaseRequest {
+interface ReleaseRequest {
   paymentId: string;
   poolId: string;
   releaseNow: boolean;
@@ -18,7 +16,6 @@ interface EscrowReleaseRequest {
 
 export async function POST(request: NextRequest) {
   try {
-    // Authenticate user
     const userResult = await getCurrentUser();
     if (userResult.error) {
       return NextResponse.json(
@@ -28,10 +25,9 @@ export async function POST(request: NextRequest) {
     }
     const requestingUser = userResult.user;
 
-    const body = await request.json() as EscrowReleaseRequest;
+    const body = (await request.json()) as ReleaseRequest;
     const { paymentId, poolId, releaseNow } = body;
 
-    // Validate required fields
     if (!paymentId || !poolId) {
       return NextResponse.json(
         { error: 'Missing required fields' },
@@ -40,13 +36,10 @@ export async function POST(request: NextRequest) {
     }
 
     await connectToDatabase();
-
     const Payment = getPaymentModel();
     const Pool = getPoolModel();
 
-    // Retrieve payment from database
-    const payment = await Payment.findOne({ paymentId });
-
+    const payment = await Payment.findOne({ paymentId, poolId });
     if (!payment) {
       return NextResponse.json(
         { error: 'Payment not found' },
@@ -54,25 +47,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Verify payment is in escrow
-    if (payment.type !== TransactionType.ESCROW ||
-        (payment.status !== TransactionStatus.ESCROWED && payment.status !== TransactionStatus.PENDING)) {
+    if (
+      payment.type !== TransactionType.ESCROW ||
+      (payment.status !== TransactionStatus.ESCROWED &&
+        payment.status !== TransactionStatus.PENDING)
+    ) {
       return NextResponse.json(
-        { error: 'Payment is not in escrow' },
+        { error: 'Payment is not pending release' },
         { status: 400 }
       );
     }
 
-    // Verify payment belongs to specified pool
-    if (payment.poolId !== poolId) {
-      return NextResponse.json(
-        { error: 'Payment does not belong to specified pool' },
-        { status: 400 }
-      );
-    }
-
-    // Get the pool to verify user permissions
-    const pool = await Pool.findOne({ id: poolId });
+    const pool = await findPoolById(poolId);
     if (!pool) {
       return NextResponse.json(
         { error: 'Pool not found' },
@@ -80,26 +66,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // CRITICAL: Verify user is an admin of this pool
-    const userMembership = pool.members.find(
-      (member: any) => member.email === requestingUser.email
-    );
-
-    if (!userMembership) {
+    if (!isPoolMember(pool, requestingUser)) {
       return NextResponse.json(
         { error: 'You are not a member of this pool' },
         { status: 403 }
       );
     }
 
-    if (userMembership.role !== PoolMemberRole.ADMIN) {
+    if (!isPoolAdmin(pool, requestingUser)) {
       return NextResponse.json(
-        { error: 'Only pool administrators can release escrow payments' },
+        { error: 'Only pool administrators can release held round records' },
         { status: 403 }
       );
     }
 
-    // Check if we should release now or if we're just validating the request
     if (!releaseNow) {
       return NextResponse.json({
         success: true,
@@ -114,116 +94,84 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Release the payment through the payment provider (simulated transfer in the PoC).
-    try {
-      const releasePaymentId = generatePaymentId();
+    const now = new Date();
+    const releasePaymentId = generatePaymentId();
 
-      // Route the payout through the provider so a (simulated) Stripe transfer id
-      // is recorded. Falls back gracefully when Stripe is not configured.
-      let stripeTransferId: string | undefined;
-      let simulated = false;
-      if (isStripeConfigured()) {
-        try {
-          const provider = getPaymentProvider();
-          const recipientMember = pool.members.find((m: any) => m.name === payment.member);
-          const release = await provider.releasePayout({
-            poolId,
-            round: payment.round || pool.currentRound || 0,
-            recipientMemberId: recipientMember?.id ?? 0,
-            recipientName: payment.member || 'recipient',
-            amount: payment.amount,
-            currency: (payment.currency || 'usd').toLowerCase(),
-            reference: releasePaymentId,
-          });
-          stripeTransferId = release.transferId;
-          simulated = release.simulated;
-        } catch (providerError) {
-          console.error('Provider transfer during escrow release failed:', providerError);
-          // Non-fatal: the escrow release still completes below.
-        }
-      }
-
-      // Update the escrowed payment record
-      payment.status = TransactionStatus.RELEASED;
-      payment.processedAt = new Date();
-      payment.releasedAt = new Date();
-      payment.releasedBy = requestingUser._id;
-      if (stripeTransferId) payment.stripeTransferId = stripeTransferId;
-      await payment.save();
-
-      // Update pool balance now that funds are released
-      pool.totalAmount = (pool.totalAmount || 0) + payment.amount;
-      await pool.save();
-
-      // Create a new transaction record for the release
-      const releaseRecord = new Payment({
-        paymentId: releasePaymentId,
-        userId: payment.userId,
-        poolId: payment.poolId,
-        amount: payment.amount,
-        currency: payment.currency,
-        type: TransactionType.ESCROW_RELEASE,
-        status: TransactionStatus.COMPLETED,
-        description: `Release of escrowed funds for payment ${paymentId}`,
-        member: payment.member,
-        relatedPaymentId: paymentId,
-        stripeTransferId,
-        processedAt: new Date(),
-        releasedBy: requestingUser._id,
-      });
-
-      await releaseRecord.save();
-
-      // Audit the money-out event.
-      await writeServerAuditLog({
-        userId: requestingUser._id.toString(),
-        userEmail: requestingUser.email,
-        type: AuditLogType.PAYMENT_ESCROW_RELEASE,
-        action: 'Escrow funds released',
-        metadata: {
-          poolId,
-          amount: payment.amount,
-          paymentId,
-          releasePaymentId,
-          stripeTransferId,
-          simulated,
+    // Atomic state transition prevents concurrent double-releases
+    const lockedPayment = await Payment.findOneAndUpdate(
+      {
+        _id: payment._id,
+        status: { $in: [TransactionStatus.ESCROWED, TransactionStatus.PENDING] },
+      },
+      {
+        $set: {
+          status: TransactionStatus.RELEASED,
+          processedAt: now,
+          releasedAt: now,
+          releasedBy: requestingUser._id,
         },
-        poolId,
-        success: true,
-      });
+      },
+      { new: true }
+    );
 
-      return NextResponse.json({
-        success: true,
-        payment: {
-          id: releaseRecord.paymentId,
-          amount: releaseRecord.amount,
-          status: releaseRecord.status,
-          type: releaseRecord.type,
-          processedAt: releaseRecord.processedAt,
-        },
-        stripeTransferId,
-        simulated,
-        message: 'Payment successfully released from escrow',
-      });
-
-    } catch (releaseError: any) {
-      console.error('Escrow release error:', releaseError);
-
-      // Update payment with failure info
-      payment.failureCount = (payment.failureCount || 0) + 1;
-      payment.failureReason = releaseError.message;
-      await payment.save();
-
+    if (!lockedPayment) {
       return NextResponse.json(
-        { error: releaseError.message || 'Failed to release payment from escrow' },
-        { status: 400 }
+        { error: 'Payment has already been released' },
+        { status: 409 }
       );
     }
 
+    // Atomically increment tracked pool total
+    await Pool.findByIdAndUpdate(pool._id, {
+      $inc: { totalAmount: lockedPayment.amount },
+    });
+
+    const releaseRecord = new Payment({
+      paymentId: releasePaymentId,
+      userId: lockedPayment.userId,
+      poolId: lockedPayment.poolId,
+      amount: lockedPayment.amount,
+      currency: lockedPayment.currency,
+      type: TransactionType.ESCROW_RELEASE,
+      status: TransactionStatus.COMPLETED,
+      description: `Confirmed release for payment ${paymentId}`,
+      member: lockedPayment.member,
+      relatedPaymentId: paymentId,
+      processedAt: now,
+      releasedBy: requestingUser._id,
+    });
+    await releaseRecord.save();
+
+    await writeServerAuditLog({
+      userId: requestingUser._id.toString(),
+      userEmail: requestingUser.email,
+      type: AuditLogType.PAYMENT_ESCROW_RELEASE,
+      action: 'Round funds release recorded',
+      metadata: {
+        poolId,
+        amount: lockedPayment.amount,
+        paymentId,
+        releasePaymentId,
+      },
+      poolId,
+      success: true,
+    });
+
+    return NextResponse.json({
+      success: true,
+      payment: {
+        id: releaseRecord.paymentId,
+        amount: releaseRecord.amount,
+        status: releaseRecord.status,
+        type: releaseRecord.type,
+        processedAt: releaseRecord.processedAt,
+      },
+      message: 'Payment release recorded successfully',
+    });
   } catch (error) {
-    console.error('Escrow release error:', error);
+    console.error('Release recording error:', error);
     return NextResponse.json(
-      { error: 'Failed to release payment from escrow' },
+      { error: 'Failed to record payment release' },
       { status: 500 }
     );
   }

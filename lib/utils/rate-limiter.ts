@@ -141,6 +141,14 @@ export const RateLimiters = {
       windowMs: 60 * 60 * 1000, // 1 hour
       prefix: 'pwd-reset',
     }),
+
+  // Registration: 5 attempts per 15 minutes per IP
+  registration: (identifier: string) =>
+    checkRateLimit(identifier, {
+      maxRequests: 5,
+      windowMs: 15 * 60 * 1000, // 15 minutes
+      prefix: 'register',
+    }),
 };
 
 /**

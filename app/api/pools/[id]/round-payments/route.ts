@@ -3,6 +3,7 @@ import connectToDatabase from '../../../../../lib/db/connect';
 import { Pool } from '../../../../../lib/db/models/pool';
 import { PoolMemberRole } from '../../../../../types/pool';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { findPoolById, poolIdFilter } from '../../../../../lib/auth/pool-access';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -28,9 +29,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -99,9 +98,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -144,7 +141,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     // Update the pool
     const updatedPool = await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      poolIdFilter(id),
       {
         $set: {
           currentRoundPayments: payments,

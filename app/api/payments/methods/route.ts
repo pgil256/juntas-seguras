@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '../../../../lib/auth';
 import connectToDatabase from '../../../../lib/db/connect';
 import { getPaymentMethodModel } from '../../../../lib/db/models/payment';
+import { recordActivityLog } from '../../../../lib/services/activity-log';
+import { ActivityType } from '../../../../types/security';
 
 /**
  * Payment Methods API
@@ -104,114 +106,23 @@ export async function POST(request: NextRequest) {
       verified: false
     };
 
-    if (type === 'card') {
-      const { cardholderName, cardNumber, expiryMonth, expiryYear } = body;
-      // NOTE: CVV is intentionally NOT stored
-
-      if (!cardholderName || !cardNumber || !expiryMonth || !expiryYear) {
-        return NextResponse.json(
-          { error: 'Missing required card fields (cardholderName, cardNumber, expiryMonth, expiryYear)' },
-          { status: 400 }
-        );
-      }
-
-      // Validate card number format (basic check)
-      const cleanCardNumber = cardNumber.replace(/\s/g, '');
-      if (!/^\d{13,19}$/.test(cleanCardNumber)) {
-        return NextResponse.json(
-          { error: 'Invalid card number format' },
-          { status: 400 }
-        );
-      }
-
-      // Validate expiry
-      const currentYear = new Date().getFullYear() % 100;
-      const currentMonth = new Date().getMonth() + 1;
-      const expYear = parseInt(expiryYear, 10);
-      const expMonth = parseInt(expiryMonth, 10);
-
-      if (expMonth < 1 || expMonth > 12) {
-        return NextResponse.json(
-          { error: 'Invalid expiry month' },
-          { status: 400 }
-        );
-      }
-
-      if (expYear < currentYear || (expYear === currentYear && expMonth < currentMonth)) {
-        return NextResponse.json(
-          { error: 'Card has expired' },
-          { status: 400 }
-        );
-      }
-
-      // Detect card brand from number
-      let cardBrand = 'unknown';
-      if (/^4/.test(cleanCardNumber)) cardBrand = 'visa';
-      else if (/^5[1-5]/.test(cleanCardNumber)) cardBrand = 'mastercard';
-      else if (/^3[47]/.test(cleanCardNumber)) cardBrand = 'amex';
-      else if (/^6(?:011|5)/.test(cleanCardNumber)) cardBrand = 'discover';
-
-      paymentMethodData = {
-        ...paymentMethodData,
-        name: `${cardBrand.charAt(0).toUpperCase() + cardBrand.slice(1)} •••• ${cleanCardNumber.slice(-4)}`,
-        last4: cleanCardNumber.slice(-4),
-        cardholderName,
-        expiryMonth,
-        expiryYear,
-        cardBrand,
-        verified: true
-      };
-
-    } else if (type === 'bank') {
-      const { accountHolderName, accountNumber, routingNumber, accountType, bankName } = body;
-
-      if (!accountHolderName || !accountNumber || !routingNumber || !accountType) {
-        return NextResponse.json(
-          { error: 'Missing required bank account fields' },
-          { status: 400 }
-        );
-      }
-
-      // Validate routing number format (US banks have 9 digits)
-      if (!/^\d{9}$/.test(routingNumber)) {
-        return NextResponse.json(
-          { error: 'Invalid routing number format (must be 9 digits)' },
-          { status: 400 }
-        );
-      }
-
-      // Validate account number (basic format check)
-      if (!/^\d{4,17}$/.test(accountNumber)) {
-        return NextResponse.json(
-          { error: 'Invalid account number format' },
-          { status: 400 }
-        );
-      }
-
-      if (!['checking', 'savings'].includes(accountType)) {
-        return NextResponse.json(
-          { error: 'Account type must be "checking" or "savings"' },
-          { status: 400 }
-        );
-      }
-
-      paymentMethodData = {
-        ...paymentMethodData,
-        name: `${bankName || 'Bank'} •••• ${accountNumber.slice(-4)}`,
-        last4: accountNumber.slice(-4),
-        accountHolderName,
-        accountType,
-        bankName: bankName || null,
-        routingLast4: routingNumber.slice(-4),
-        verified: false
-      };
-
-    } else {
+    if (type === 'card' || type === 'bank') {
       return NextResponse.json(
-        { error: 'Invalid payment method type. Must be "card" or "bank"' },
+        {
+          error:
+            'Direct card and bank account storage is disabled. Juntas Seguras coordinates peer-to-peer payments (Zelle, Venmo, Cash App, PayPal) — configure your payout handle under Payout Methods instead.',
+        },
         { status: 400 }
       );
     }
+
+    return NextResponse.json(
+      {
+        error:
+          'Unsupported payment method type. Configure your peer-to-peer payout handle (Zelle, Venmo, Cash App, or PayPal) via /api/user/payout-method.',
+      },
+      { status: 400 }
+    );
 
     // If this is set as default, update other payment methods
     if (isDefault) {
@@ -403,18 +314,8 @@ export async function PATCH(request: NextRequest) {
 
 // Helper function to log activity
 async function logActivity(userId: string, type: string, metadata: Record<string, unknown>) {
-  try {
-    const baseUrl = process.env.NEXTAUTH_URL || process.env.VERCEL_URL || 'http://localhost:3000';
-    await fetch(`${baseUrl}/api/security/activity-log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        type,
-        metadata
-      })
-    });
-  } catch (error) {
-    console.error('Failed to log activity:', error);
-  }
+  await recordActivityLog(userId, ActivityType.PAYMENT_METHOD_REMOVE, {
+    event: type,
+    ...metadata,
+  });
 }

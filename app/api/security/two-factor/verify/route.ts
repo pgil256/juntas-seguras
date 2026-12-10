@@ -1,14 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { confirmAuthenticatorEnrollment } from '../../../../../lib/services/authenticator-enrollment';
+import speakeasy from 'speakeasy';
 import { ActivityType } from '../../../../../types/security';
 import connectToDatabase from '../../../../../lib/db/connect';
 import { getUserModel } from '../../../../../lib/db/models/user';
 import { getCurrentUser } from '../../../../../lib/auth';
-import { logServerActivity } from '../../../../../lib/utils';
+import { recordActivityLog } from '../../../../../lib/services/activity-log';
 import { verifyEmailCode, verifyTotpCode } from '../../../../../lib/services/mfa';
+import { RateLimiters, getClientIp, resetRateLimit } from '../../../../../lib/utils/rate-limiter';
 
 export async function POST(request: NextRequest) {
   try {
+    const clientIp = getClientIp(request);
+    const rateLimitResult = RateLimiters.mfaVerification(clientIp);
+    if (!rateLimitResult.allowed) {
+      const retryAfterSeconds = Math.ceil(rateLimitResult.retryAfterMs / 1000);
+      return NextResponse.json(
+        { error: `Too many verification attempts. Try again in ${retryAfterSeconds}s.` },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } }
+      );
+    }
+
     const { code, recoveryCode, confirmEnrollment } = await request.json();
     const userResult = await getCurrentUser({ requireCompletedSignIn: confirmEnrollment === true });
     if (userResult.error) {
@@ -51,31 +63,53 @@ export async function POST(request: NextRequest) {
         });
       }
     } else if (code && typeof code === 'string') {
-      const method = user.twoFactorAuth?.method === 'totp' ? 'app' : user.twoFactorAuth?.method;
-
-      if (method === 'app') {
-        success = await verifyTotpCode(userId, code);
-      } else {
-        success = await verifyEmailCode(userId, code);
-      }
-
-      if (success) {
-        await UserModel.findByIdAndUpdate(user._id, {
-          $set: {
-            'twoFactorAuth.verified': true,
-            'twoFactorAuth.enabled': true,
-            pendingMfaVerification: false,
-            mfaSetupComplete: true,
-          },
+      const pendingSecret = user.twoFactorAuth?.pendingTotpSecret;
+      if (pendingSecret) {
+        success = speakeasy.totp.verify({
+          secret: pendingSecret,
+          encoding: 'base32',
+          token: code.trim(),
+          window: 1,
         });
+        if (success) {
+          await UserModel.findByIdAndUpdate(user._id, {
+            $set: {
+              'twoFactorAuth.totpSecret': pendingSecret,
+              'twoFactorAuth.method': 'app',
+              'twoFactorAuth.verified': true,
+              'twoFactorAuth.enabled': true,
+              pendingMfaVerification: false,
+              mfaSetupComplete: true,
+            },
+            $unset: { 'twoFactorAuth.pendingTotpSecret': '' },
+          });
+        }
+      } else {
+        const method = user.twoFactorAuth?.method === 'totp' ? 'app' : user.twoFactorAuth?.method;
+        if (method === 'app') {
+          success = await verifyTotpCode(userId, code);
+        } else {
+          success = await verifyEmailCode(userId, code);
+        }
+
+        if (success) {
+          await UserModel.findByIdAndUpdate(user._id, {
+            $set: {
+              'twoFactorAuth.verified': true,
+              'twoFactorAuth.enabled': true,
+              pendingMfaVerification: false,
+              mfaSetupComplete: true,
+            },
+          });
+        }
       }
     }
 
     if (!success) {
-      logServerActivity(userId, ActivityType.SUSPICIOUS_ACTIVITY, {
+      await recordActivityLog(userId, ActivityType.SUSPICIOUS_ACTIVITY, {
         method: user.twoFactorAuth?.method || 'unknown',
         event: 'two_factor_failed',
-      });
+      }, user.email);
 
       return NextResponse.json(
         { error: 'Invalid authentication code' },
@@ -83,11 +117,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    logServerActivity(userId, ActivityType.TWO_FACTOR_SETUP, {
+    resetRateLimit(clientIp, 'mfa');
+
+    await recordActivityLog(userId, ActivityType.TWO_FACTOR_SETUP, {
       usedRecoveryCode,
       method: user.twoFactorAuth?.method || 'unknown',
       verified: true,
-    });
+    }, user.email);
 
     return NextResponse.json({
       success: true,

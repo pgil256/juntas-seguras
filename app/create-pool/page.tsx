@@ -36,7 +36,7 @@ import {
 import { formatCalendarDate, normalizeCalendarDateForApi } from "../../lib/utils";
 
 // Mock user ID - in a real app, this would come from authentication context
-const mockUserId = 'user123';
+// Authenticated user is resolved server-side via NextAuth session
 
 export default function CreatePoolPage() {
   const router = useRouter();
@@ -93,8 +93,8 @@ export default function CreatePoolPage() {
     
     const amount = Number(poolData.contributionAmount);
     const validAmounts = [1, 3, 5, 10, 15, 20];
-    if (!poolData.contributionAmount || isNaN(amount) || !validAmounts.includes(amount)) {
-      errors.push('Please select a valid contribution amount');
+    if (!poolData.contributionAmount || isNaN(amount) || !Number.isInteger(amount) || amount < 1 || amount > 10000) {
+      errors.push('Contribution amount must be a whole dollar amount between $1 and $10,000');
     }
     
     if (!poolData.startDate) {
@@ -123,7 +123,10 @@ export default function CreatePoolPage() {
         contributionAmount: Number(poolData.contributionAmount),
         frequency: poolData.frequency,
         totalRounds,
-        startDate: normalizeCalendarDateForApi(poolData.startDate)
+        startDate: normalizeCalendarDateForApi(poolData.startDate),
+        ...(poolData.inviteMethod === 'email' && poolData.emails.trim()
+          ? { invitations: poolData.emails.split(',').map((e) => e.trim()).filter(Boolean) }
+          : {}),
       };
       
       // Use the hook to create the pool
@@ -138,7 +141,7 @@ export default function CreatePoolPage() {
     const members = parseInt(poolData.totalMembers);
     const duration = parseInt(poolData.duration);
 
-    return amount * members * duration;
+    return amount * members;
   };
 
   const renderStepContent = () => {
@@ -200,7 +203,7 @@ export default function CreatePoolPage() {
                         <SelectValue placeholder="Select amount" />
                       </SelectTrigger>
                       <SelectContent>
-                        {[1, 3, 5, 10, 15, 20].map((amount) => (
+                        {[10, 25, 50, 100, 200, 250, 500, 1000].map((amount) => (
                           <SelectItem key={amount} value={amount.toString()}>
                             ${amount}
                           </SelectItem>

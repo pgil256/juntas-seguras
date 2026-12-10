@@ -198,8 +198,8 @@ const CreatePoolModal = ({
       case 'contributionAmount':
         if (!value) return 'Contribution amount is required';
         const amount = Number(value);
-        if (isNaN(amount) || !Number.isInteger(amount) || amount < 1 || amount > 20) {
-          return 'Amount must be between $1 and $20';
+        if (isNaN(amount) || !Number.isInteger(amount) || amount < 1 || amount > 10000) {
+          return 'Amount must be between $1 and $10,000';
         }
         return '';
       case 'startDate':
@@ -281,8 +281,8 @@ const CreatePoolModal = ({
       }
 
       const amount = Number(poolData.contributionAmount);
-      if (!poolData.contributionAmount || isNaN(amount) || !Number.isInteger(amount) || amount < 1 || amount > 20) {
-        errors.push('Contribution amount must be between $1 and $20');
+      if (!poolData.contributionAmount || isNaN(amount) || !Number.isInteger(amount) || amount < 1 || amount > 10000) {
+        errors.push('Contribution amount must be between $1 and $10,000');
       }
     }
 

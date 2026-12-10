@@ -1,13 +1,10 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
 import connectToDatabase from '../../../../../lib/db/connect';
 import { Pool } from '../../../../../lib/db/models/pool';
-import { User } from '../../../../../lib/db/models/user';
-import { PoolMemberRole, TransactionType, PoolMember, RoundPayment } from '../../../../../types/pool';
+import { TransactionType, PoolMember, RoundPayment } from '../../../../../types/pool';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { findPoolById, isPoolMember, isPoolAdmin } from '../../../../../lib/auth/pool-access';
 import { ApiErrors, successResponse, errorResponse } from '../../../../../lib/api';
-import { generatePaymentId } from '../../../../../lib/db/models/payment';
-import { getPaymentProvider } from '../../../../../lib/payments/providers/stripe';
-import { isStripeConfigured } from '../../../../../lib/stripe/client';
 import { writeServerAuditLog } from '../../../../../lib/audit-server';
 import { AuditLogType } from '../../../../../types/audit';
 
@@ -17,11 +14,10 @@ interface Params {
 
 /**
  * GET /api/pools/[id]/round-payout
- * Get the current round's payout status and winner info
+ * Get the current round's payout status and recipient info
  */
 export async function GET(request: NextRequest, { params }: Params) {
   try {
-    // Get current user with proper validation
     const userResult = await getCurrentUser();
     if (userResult.error) {
       return errorResponse(userResult.error.message, { status: userResult.error.status });
@@ -29,35 +25,26 @@ export async function GET(request: NextRequest, { params }: Params) {
     const user = userResult.user;
 
     const { id } = await params;
-
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
-
+    const pool = await findPoolById(id);
     if (!pool) {
       return ApiErrors.notFound('Pool');
     }
 
-    // SECURITY: Check membership using userId (primary) with email fallback
-    const userEmailLower = user.email?.toLowerCase();
-    const member = pool.members.find(
-      (m: PoolMember) => m.userId?.toString() === user._id.toString() || m.email?.toLowerCase() === userEmailLower
-    );
-
-    if (!member) {
+    if (!isPoolMember(pool, user)) {
       return ApiErrors.notMember();
     }
 
     const currentRound = pool.currentRound || 1;
     const winner = pool.members.find((m: PoolMember) => m.position === currentRound);
 
-    // Check if all payments are verified
     const payments: RoundPayment[] = pool.currentRoundPayments || [];
-    const allVerified = payments.length > 0 && payments.every(
-      (p: RoundPayment) => p.status === 'admin_verified' || p.status === 'excused'
-    );
+    const memberCount = pool.members?.length || 0;
+    const allVerified =
+      memberCount > 0 &&
+      payments.length >= memberCount &&
+      payments.every((p: RoundPayment) => p.status === 'admin_verified' || p.status === 'excused');
 
     const verifiedAmount = payments
       .filter((p: RoundPayment) => p.status === 'admin_verified')
@@ -65,19 +52,21 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     return successResponse({
       currentRound,
-      potAmount: pool.contributionAmount * pool.members.length,
+      potAmount: pool.contributionAmount * memberCount,
       verifiedAmount,
       payoutStatus: pool.currentRoundPayoutStatus || 'pending_collection',
       payoutCompletedAt: pool.currentRoundPayoutCompletedAt,
       payoutMethod: pool.currentRoundPayoutMethod,
       payoutNotes: pool.currentRoundPayoutNotes,
       allVerified,
-      winner: winner ? {
-        id: winner.id,
-        name: winner.name,
-        email: winner.email,
-        payoutMethods: winner.payoutMethods,
-      } : null,
+      winner: winner
+        ? {
+            id: winner.id,
+            name: winner.name,
+            email: winner.email,
+            payoutMethods: winner.payoutMethods,
+          }
+        : null,
     });
   } catch (error) {
     console.error('Error fetching payout info:', error);
@@ -87,12 +76,11 @@ export async function GET(request: NextRequest, { params }: Params) {
 
 /**
  * POST /api/pools/[id]/round-payout
- * Confirm that payout has been sent to the winner
- * Only admin can confirm
+ * Confirm that the P2P payout has been sent to the round recipient.
+ * Uses an atomic state guard (currentRound + ready_to_pay) to prevent double-payout races.
  */
 export async function POST(request: NextRequest, { params }: Params) {
   try {
-    // Get current user with proper validation
     const userResult = await getCurrentUser();
     if (userResult.error) {
       return errorResponse(userResult.error.message, { status: userResult.error.status });
@@ -107,40 +95,26 @@ export async function POST(request: NextRequest, { params }: Params) {
       return ApiErrors.badRequest('Payment method is required');
     }
 
-    const validMethods = ['venmo', 'cashapp', 'paypal', 'zelle', 'cash', 'other', 'stripe'];
+    const validMethods = ['venmo', 'cashapp', 'paypal', 'zelle', 'cash', 'other'];
     if (!validMethods.includes(method)) {
       return ApiErrors.badRequest('Invalid payment method');
     }
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
-
+    const pool = await findPoolById(id);
     if (!pool) {
       return ApiErrors.notFound('Pool');
     }
 
-    // SECURITY: Check membership using userId (primary) with email fallback
-    const userEmailLower = user.email?.toLowerCase();
-    const member = pool.members.find(
-      (m: PoolMember) => m.userId?.toString() === user._id.toString() || m.email?.toLowerCase() === userEmailLower
-    );
-
-    if (!member) {
+    if (!isPoolMember(pool, user)) {
       return ApiErrors.notMember();
     }
 
-    const isAdmin =
-      member.role === PoolMemberRole.ADMIN ||
-      member.role === PoolMemberRole.CREATOR;
-
-    if (!isAdmin) {
+    if (!isPoolAdmin(pool, user)) {
       return ApiErrors.notAdmin();
     }
 
-    // Check if payout is ready
     const payoutStatus = pool.currentRoundPayoutStatus;
     if (payoutStatus !== 'ready_to_pay') {
       if (payoutStatus === 'paid' || payoutStatus === 'completed') {
@@ -151,44 +125,12 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     const currentRound = pool.currentRound || 1;
     const winner = pool.members.find((m: PoolMember) => m.position === currentRound);
-
     if (!winner) {
-      return ApiErrors.badRequest('Could not find winner for current round');
+      return ApiErrors.badRequest('Could not find recipient for current round');
     }
 
     const potAmount = pool.contributionAmount * pool.members.length;
     const now = new Date();
-
-    // For card/Stripe payouts, release funds through the payment provider before
-    // marking the round paid. In this PoC the transfer is simulated (no Stripe
-    // Connect onboarding); the returned id is clearly labeled as simulated.
-    let stripeTransferId: string | undefined;
-    let payoutSimulated = false;
-    if (method === 'stripe') {
-      if (!isStripeConfigured()) {
-        return ApiErrors.badRequest('Stripe payouts are unavailable: Stripe is not configured.');
-      }
-      try {
-        const provider = getPaymentProvider();
-        const payout = await provider.releasePayout({
-          poolId: pool.id || id,
-          round: currentRound,
-          recipientMemberId: winner.id,
-          recipientName: winner.name,
-          amount: potAmount,
-          currency: 'usd',
-          reference: generatePaymentId(),
-          // destination omitted → simulated transfer (see provider PRODUCTION SEAM)
-        });
-        stripeTransferId = payout.transferId;
-        payoutSimulated = payout.simulated;
-      } catch (stripeError) {
-        console.error('Stripe payout release failed:', stripeError);
-        return ApiErrors.internalError('Failed to release payout via Stripe');
-      }
-    }
-
-    // Create payout transaction
     const transaction = {
       id: (pool.transactions?.length || 0) + 1,
       type: TransactionType.PAYOUT,
@@ -199,23 +141,24 @@ export async function POST(request: NextRequest, { params }: Params) {
       round: currentRound,
       actualPayoutDate: now.toISOString(),
       wasEarlyPayout: false,
-      ...(stripeTransferId ? { stripeTransferId } : {}),
     };
 
-    // Find winner index for update
     const winnerIndex = pool.members.findIndex((m: PoolMember) => m.id === winner.id);
 
-    // Update pool
+    // Atomic state-machine guard prevents concurrent double-payouts
     const updatedPool = await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      {
+        _id: pool._id,
+        currentRound,
+        currentRoundPayoutStatus: 'ready_to_pay',
+      },
       {
         $set: {
           currentRoundPayoutStatus: 'paid',
           currentRoundPayoutCompletedAt: now,
           currentRoundPayoutMethod: method,
-          currentRoundPayoutNotes: notes,
+          currentRoundPayoutNotes: typeof notes === 'string' ? notes.slice(0, 500) : undefined,
           currentRoundPayoutConfirmedBy: user._id,
-          // Update winner's status
           [`members.${winnerIndex}.payoutReceived`]: true,
           [`members.${winnerIndex}.hasReceivedPayout`]: true,
           [`members.${winnerIndex}.payoutDate`]: now.toISOString(),
@@ -227,7 +170,10 @@ export async function POST(request: NextRequest, { params }: Params) {
       { new: true }
     );
 
-    // Audit the money-out event (payout release).
+    if (!updatedPool) {
+      return ApiErrors.badRequest('Payout has already been processed or round state changed');
+    }
+
     await writeServerAuditLog({
       userId: user._id.toString(),
       userEmail: user.email,
@@ -239,8 +185,6 @@ export async function POST(request: NextRequest, { params }: Params) {
         method,
         recipient: winner.name,
         recipientMemberId: winner.id,
-        stripeTransferId,
-        simulated: method === 'stripe' ? payoutSimulated : undefined,
       },
       poolId: pool.id || id,
       success: true,
@@ -251,8 +195,6 @@ export async function POST(request: NextRequest, { params }: Params) {
       payoutCompletedAt: now,
       payoutMethod: method,
       transaction,
-      stripeTransferId,
-      simulated: method === 'stripe' ? payoutSimulated : undefined,
     });
   } catch (error) {
     console.error('Error confirming payout:', error);
@@ -262,12 +204,11 @@ export async function POST(request: NextRequest, { params }: Params) {
 
 /**
  * PUT /api/pools/[id]/round-payout
- * Advance to the next round after payout is complete
- * Only admin can advance
+ * Advance to the next round after payout is complete.
+ * Uses an atomic state guard (currentRound + paid) to prevent double-advancing.
  */
 export async function PUT(request: NextRequest, { params }: Params) {
   try {
-    // Get current user with proper validation
     const userResult = await getCurrentUser();
     if (userResult.error) {
       return errorResponse(userResult.error.message, { status: userResult.error.status });
@@ -275,36 +216,21 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const user = userResult.user;
 
     const { id } = await params;
-
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
-
+    const pool = await findPoolById(id);
     if (!pool) {
       return ApiErrors.notFound('Pool');
     }
 
-    // SECURITY: Check membership using userId (primary) with email fallback
-    const userEmailLower = user.email?.toLowerCase();
-    const member = pool.members.find(
-      (m: PoolMember) => m.userId?.toString() === user._id.toString() || m.email?.toLowerCase() === userEmailLower
-    );
-
-    if (!member) {
+    if (!isPoolMember(pool, user)) {
       return ApiErrors.notMember();
     }
 
-    const isAdmin =
-      member.role === PoolMemberRole.ADMIN ||
-      member.role === PoolMemberRole.CREATOR;
-
-    if (!isAdmin) {
+    if (!isPoolAdmin(pool, user)) {
       return ApiErrors.notAdmin();
     }
 
-    // Check if payout is complete
     if (pool.currentRoundPayoutStatus !== 'paid') {
       return ApiErrors.badRequest('Payout must be completed before advancing');
     }
@@ -313,31 +239,30 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const nextRound = currentRound + 1;
     const totalRounds = pool.totalRounds || pool.members.length;
 
-    // Calculate next payout date based on frequency
     const calculateNextPayoutDate = () => {
-      const now = new Date();
+      const nextDate = new Date();
       const frequency = pool.frequency?.toLowerCase() || 'weekly';
 
       switch (frequency) {
         case 'weekly':
-          now.setDate(now.getDate() + 7);
+          nextDate.setDate(nextDate.getDate() + 7);
           break;
         case 'biweekly':
-          now.setDate(now.getDate() + 14);
+          nextDate.setDate(nextDate.getDate() + 14);
           break;
         case 'monthly':
-          now.setMonth(now.getMonth() + 1);
+          nextDate.setMonth(nextDate.getMonth() + 1);
           break;
         default:
-          now.setDate(now.getDate() + 7);
+          nextDate.setDate(nextDate.getDate() + 7);
       }
 
-      return now.toISOString();
+      return nextDate.toISOString();
     };
 
-    // Prepare update
     const updateData: Record<string, unknown> = {
       currentRound: nextRound,
+      currentCycle: nextRound,
       currentRoundPayoutStatus: 'pending_collection',
       currentRoundPayments: [],
       currentRoundPayoutCompletedAt: null,
@@ -347,16 +272,23 @@ export async function PUT(request: NextRequest, { params }: Params) {
       nextPayoutDate: calculateNextPayoutDate(),
     };
 
-    // Check if pool is complete
     if (nextRound > totalRounds) {
       updateData.status = 'completed';
     }
 
     const updatedPool = await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      {
+        _id: pool._id,
+        currentRound,
+        currentRoundPayoutStatus: 'paid',
+      },
       { $set: updateData },
       { new: true }
     );
+
+    if (!updatedPool) {
+      return ApiErrors.badRequest('Round has already been advanced');
+    }
 
     return successResponse({
       currentRound: nextRound,

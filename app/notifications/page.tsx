@@ -216,7 +216,6 @@ export default function NotificationsPage() {
           <TabsList>
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
             <TabsTrigger value="settings">Settings</TabsTrigger>
-            <TabsTrigger value="test">Test</TabsTrigger>
           </TabsList>
 
           <TabsContent value="notifications">
@@ -421,68 +420,6 @@ export default function NotificationsPage() {
                       </span>
                     )}
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-          
-          <TabsContent value="test">
-            <Card>
-              <CardHeader>
-                <CardTitle>Test Notifications</CardTitle>
-                <CardDescription>
-                  Create test notifications to see how they appear
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  <div>
-                    <Label htmlFor="message" className="block mb-1">Notification Message</Label>
-                    <textarea 
-                      id="message"
-                      className="w-full p-2 border border-gray-300 rounded-md"
-                      rows={3}
-                      value={testMessage}
-                      onChange={(e) => setTestMessage(e.target.value)}
-                      placeholder="Enter your notification message"
-                    />
-                  </div>
-                  
-                  <div>
-                    <Label htmlFor="type" className="block mb-1">Notification Type</Label>
-                    <select
-                      id="type"
-                      className="w-full p-2 border border-gray-300 rounded-md"
-                      value={testType}
-                      onChange={(e) => setTestType(e.target.value as NotificationType)}
-                    >
-                      <option value="payment">Payment</option>
-                      <option value="transaction">Transaction</option>
-                      <option value="pool">Pool</option>
-                      <option value="invite">Invitation</option>
-                      <option value="alert">Alert</option>
-                      <option value="system">System</option>
-                    </select>
-                  </div>
-                  
-                  <div className="flex items-center">
-                    <Switch
-                      id="important"
-                      checked={testImportant}
-                      onCheckedChange={() => setTestImportant(!testImportant)}
-                    />
-                    <Label htmlFor="important" className="ml-2">
-                      Mark as important
-                    </Label>
-                  </div>
-                  
-                  <Button 
-                    onClick={handleCreateTestNotification}
-                    disabled={isCreating || !testMessage}
-                    className="mt-2"
-                  >
-                    {isCreating ? 'Creating...' : 'Create Test Notification'}
-                  </Button>
                 </div>
               </CardContent>
             </Card>

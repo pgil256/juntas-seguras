@@ -109,11 +109,56 @@ export function usePoolAnalytics({ poolId, timeframe = '3months' }: UsePoolAnaly
 
 // Helper function to process pool data into analytics
 function processPoolAnalytics(pool: Pool, timeframe: string): PoolAnalyticsType {
+  const roundIntervalDays =
+    pool.frequency?.toLowerCase() === 'weekly'
+      ? 7
+      : pool.frequency?.toLowerCase() === 'monthly'
+      ? 30
+      : 14;
+  const roundIntervalMs = roundIntervalDays * 24 * 60 * 60 * 1000;
+
+  // Apply timeframe filter anchored to the latest transaction date (so completed/historical
+  // pools remain inspectable across timeframes rather than rendering empty charts)
+  const latestTxMs = pool.transactions.reduce((max, t) => {
+    const ms = new Date(t.date).getTime();
+    return Number.isFinite(ms) && ms > max ? ms : max;
+  }, 0);
+  const referenceDate = latestTxMs > 0 ? new Date(latestTxMs) : new Date();
+
+  const cutoffDate = (() => {
+    const d = new Date(referenceDate);
+    switch (timeframe) {
+      case '1month':
+        d.setMonth(d.getMonth() - 1);
+        return d;
+      case '3months':
+        d.setMonth(d.getMonth() - 3);
+        return d;
+      case '6months':
+        d.setMonth(d.getMonth() - 6);
+        return d;
+      case '1year':
+        d.setFullYear(d.getFullYear() - 1);
+        return d;
+      default:
+        return null;
+    }
+  })();
+
+  const filteredPool: Pool = cutoffDate
+    ? {
+        ...pool,
+        transactions: pool.transactions.filter(
+          (t) => new Date(t.date) >= cutoffDate
+        ),
+      }
+    : pool;
+
   // Calculate total savings
-  const totalSaved = pool.totalAmount;
+  const totalSaved = filteredPool.totalAmount;
   
   // Calculate completion percentage
-  const completionPercentage = (pool.currentRound / pool.totalRounds) * 100;
+  const completionPercentage = pool.totalRounds > 0 ? (pool.currentRound / pool.totalRounds) * 100 : 0;
   
   // Calculate on-time rate from members
   const totalPayments = pool.members.reduce((acc, member) => acc + member.paymentsOnTime + member.paymentsMissed, 0);
@@ -128,7 +173,7 @@ function processPoolAnalytics(pool: Pool, timeframe: string): PoolAnalyticsType 
   const averageContribution = contributionCount ? totalContributions / contributionCount : 0;
   
   // Generate savings growth data
-  const savingsGrowthData = generateSavingsGrowthData(pool);
+  const savingsGrowthData = generateSavingsGrowthData(filteredPool);
   
   // Generate payout distribution data
   const payoutDistributionData = [
@@ -148,10 +193,10 @@ function processPoolAnalytics(pool: Pool, timeframe: string): PoolAnalyticsType 
   ];
   
   // Generate on-time rate data by month
-  const onTimeRateData = generateOnTimeRateData(pool);
+  const onTimeRateData = generateOnTimeRateData(filteredPool);
   
   // Generate contribution data by month
-  const contributionData = generateContributionData(pool);
+  const contributionData = generateContributionData(filteredPool);
   
   // Generate member contribution data
   const memberContributionData = pool.members.map(member => {
@@ -176,9 +221,10 @@ function processPoolAnalytics(pool: Pool, timeframe: string): PoolAnalyticsType 
     };
   });
   
-  // Calculate projected completion date (2 weeks per round)
-  const remainingRounds = pool.totalRounds - pool.currentRound;
-  const projectedCompletionDate = new Date(new Date(pool.nextPayoutDate).getTime() + (remainingRounds * 14 * 24 * 60 * 60 * 1000)).toISOString().split('T')[0];
+  // Calculate projected completion date based on pool frequency
+  const remainingRounds = Math.max(0, pool.totalRounds - pool.currentRound);
+  const nextPayoutMs = pool.nextPayoutDate ? new Date(pool.nextPayoutDate).getTime() : Date.now();
+  const projectedCompletionDate = new Date(nextPayoutMs + remainingRounds * roundIntervalMs).toISOString().split('T')[0];
   
   // Calculate projected total value
   const projectedTotalValue = pool.contributionAmount * pool.memberCount * pool.totalRounds;
@@ -202,9 +248,9 @@ function processPoolAnalytics(pool: Pool, timeframe: string): PoolAnalyticsType 
       t.member === member
     );
     
-    // If no transaction, calculate expected date (every 2 weeks from pool start)
+    // If no transaction, calculate expected date based on pool frequency
     const poolStartDate = new Date(pool.createdAt);
-    const expectedDate = new Date(poolStartDate.getTime() + ((round - 1) * 14 * 24 * 60 * 60 * 1000));
+    const expectedDate = new Date(poolStartDate.getTime() + (round - 1) * roundIntervalMs);
     
     // Determine status
     let status: 'completed' | 'upcoming' | 'scheduled';

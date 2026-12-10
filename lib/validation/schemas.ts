@@ -47,7 +47,7 @@ export const CreatePoolSchema = z.object({
   contributionAmount: z.number()
     .int('Contribution must be a whole number')
     .min(1, 'Contribution must be at least $1')
-    .max(20, 'Contribution must be at most $20'),
+    .max(10000, 'Contribution must be at most $10,000'),
   totalRounds: z.number()
     .int('Total rounds must be a whole number')
     .min(2, 'Pool must have at least 2 rounds')
@@ -70,7 +70,7 @@ export const UpdatePoolSchema = z.object({
   status: PoolStatusSchema.optional(),
   contributionAmount: z.number()
     .min(1, 'Contribution must be at least $1')
-    .max(20, 'Contribution must be at most $20')
+    .max(10000, 'Contribution must be at most $10,000')
     .optional(),
   frequency: PoolFrequencySchema.optional(),
   maxMembers: z.number()

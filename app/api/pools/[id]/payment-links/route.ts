@@ -6,6 +6,7 @@ import {
   PayoutMethodType,
 } from '../../../../../lib/payments/deep-links';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { findPoolById } from '../../../../../lib/auth/pool-access';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -42,9 +43,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });

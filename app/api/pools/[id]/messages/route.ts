@@ -30,6 +30,9 @@ import { Message } from '../../../../../lib/db/models/message';
 import { Pool } from '../../../../../lib/db/models/pool';
 import { User } from '../../../../../lib/db/models/user';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { isPoolMember } from '../../../../../lib/auth/pool-access';
+import { recordActivityLog } from '../../../../../lib/services/activity-log';
+import { ActivityType } from '../../../../../types/security';
 import { isValidObjectId } from '../../../../../lib/utils/objectId';
 import mongoose from 'mongoose';
 
@@ -87,6 +90,13 @@ export async function GET(
       return NextResponse.json(
         { error: 'Pool not found' },
         { status: 404 }
+      );
+    }
+
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
       );
     }
 
@@ -200,6 +210,13 @@ export async function POST(
       );
     }
 
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
+      );
+    }
+
     // Get user info for sender name
     const senderName = user.name || 'Unknown User';
 
@@ -298,6 +315,13 @@ export async function DELETE(
       );
     }
 
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
+      );
+    }
+
     const userId = user._id.toString();
 
     // Find the message - try MongoDB ObjectId first, then fall back to timestamp-based lookup
@@ -371,19 +395,8 @@ export async function DELETE(
  * This is a fire-and-forget operation - errors are logged but don't affect the response
  */
 async function logActivity(userId: string, type: string, metadata: any) {
-  try {
-    // Use absolute URL for server-side fetch
-    const baseUrl = process.env.NEXTAUTH_URL || 'http://localhost:3000';
-    await fetch(`${baseUrl}/api/security/activity-log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        type,
-        metadata
-      })
-    });
-  } catch (error) {
-    console.error('Failed to log activity:', error);
-  }
+  await recordActivityLog(userId, ActivityType.PROFILE_UPDATE, {
+    event: type,
+    ...metadata,
+  });
 }

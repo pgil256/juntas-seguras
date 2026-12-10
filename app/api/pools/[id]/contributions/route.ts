@@ -400,16 +400,21 @@ export async function POST(
         (p: RoundPaymentLite) => p.memberId !== userMember.id && p.memberEmail?.toLowerCase() !== userMemberEmailLower
       );
 
-      // Add the new payment - marked as complete immediately (no admin verification needed)
+      // Determine whether payer is pool admin/creator (only admin payments self-verify;
+      // regular member reports stay 'member_confirmed' until verified by an admin)
+      const isPayerAdmin =
+        userMember.role === 'admin' || userMember.role === 'creator';
+      const initialPaymentStatus = isPayerAdmin ? 'admin_verified' : 'member_confirmed';
+
       pool.currentRoundPayments.push({
         memberId: userMember.id,
         memberName: userMember.name,
         memberEmail: userMember.email,
         amount: pool.contributionAmount,
-        status: 'admin_verified', // Mark as verified immediately
+        status: initialPaymentStatus,
         memberConfirmedAt: new Date(),
         memberConfirmedVia: paymentMethod,
-        adminVerifiedAt: new Date(), // Auto-verified
+        ...(isPayerAdmin ? { adminVerifiedAt: new Date() } : {}),
         dueDate: pool.nextPayoutDate ? new Date(pool.nextPayoutDate) : null,
         createdAt: new Date(),
         updatedAt: new Date()
@@ -426,10 +431,20 @@ export async function POST(
         amount: pool.contributionAmount,
         date: new Date().toISOString(),
         member: userMember.name,
-        status: TransactionStatus.COMPLETED,
+        status: isPayerAdmin ? TransactionStatus.COMPLETED : TransactionStatus.PENDING,
         round: currentRound,
         paymentMethod: paymentMethod
       });
+
+      // If all members are now verified, mark round ready_to_pay
+      const allRoundVerified =
+        pool.currentRoundPayments.length >= pool.members.length &&
+        pool.currentRoundPayments.every(
+          (p: any) => p.status === 'admin_verified' || p.status === 'excused'
+        );
+      if (allRoundVerified && pool.currentRoundPayoutStatus === 'pending_collection') {
+        pool.currentRoundPayoutStatus = 'ready_to_pay';
+      }
 
       // Add a system message
       const messageId = Math.max(
@@ -439,20 +454,25 @@ export async function POST(
       pool.messages.push({
         id: messageId,
         author: 'System',
-        content: `${userMember.name} has paid their $${pool.contributionAmount} contribution via ${paymentMethod} for round ${currentRound}.`,
+        content: isPayerAdmin
+          ? `${userMember.name} recorded their $${pool.contributionAmount} contribution via ${paymentMethod} for round ${currentRound}.`
+          : `${userMember.name} reported sending their $${pool.contributionAmount} contribution via ${paymentMethod} for round ${currentRound} (awaiting admin verification).`,
         date: new Date().toISOString()
       });
 
       await pool.save();
 
       // Notify pool admin about the payment
-      const adminMember = pool.members.find((m: PoolMemberLite) => m.role === 'admin');
-      if (adminMember?.email) {
+      const adminMember = pool.members.find(
+        (m: PoolMemberLite) => m.role === 'admin' || m.role === 'creator'
+      );
+      const adminRecipient = (adminMember as any)?.userId?.toString() || adminMember?.email;
+      if (adminRecipient && !isPayerAdmin) {
         await createNotification({
-          userId: adminMember.email,
-          message: `${userMember.name} paid their $${pool.contributionAmount} contribution via ${paymentMethod} for ${pool.name}.`,
+          userId: adminRecipient,
+          message: `${userMember.name} reported paying $${pool.contributionAmount} via ${paymentMethod} for ${pool.name}. Please verify receipt.`,
           type: 'payment',
-          isImportant: false,
+          isImportant: true,
         });
       }
 
@@ -462,19 +482,39 @@ export async function POST(
         payment: {
           amount: pool.contributionAmount,
           method: paymentMethod,
-          status: 'admin_verified',
+          status: initialPaymentStatus,
           confirmedAt: new Date().toISOString(),
         },
-        message: 'Payment recorded successfully!',
+        message: isPayerAdmin
+          ? 'Payment recorded and verified.'
+          : 'Payment marked as sent. Waiting for pool admin verification.',
       });
     }
 
-    // Handle undo_payment action - member wants to undo their payment confirmation
+    // Handle undo_payment action - member wants to undo an unverified payment confirmation
     if (action === 'undo_payment') {
-      // Check if user has a payment to undo
+      if (
+        pool.currentRoundPayoutStatus === 'paid' ||
+        pool.currentRoundPayoutStatus === 'completed'
+      ) {
+        return NextResponse.json(
+          { error: 'Cannot undo a contribution after the round payout has been completed' },
+          { status: 400 }
+        );
+      }
+
       const existingPayment = pool.currentRoundPayments?.find(
         (p: RoundPaymentLite) => (p.memberId === userMember.id || p.memberEmail?.toLowerCase() === userMemberEmailLower)
       );
+
+      const isPayerAdmin =
+        userMember.role === 'admin' || userMember.role === 'creator';
+      if (existingPayment?.status === 'admin_verified' && !isPayerAdmin) {
+        return NextResponse.json(
+          { error: 'Verified contributions can only be reverted by a pool administrator' },
+          { status: 403 }
+        );
+      }
 
       const existingTransaction = pool.transactions.find(
         (t: PoolTransactionLite) =>

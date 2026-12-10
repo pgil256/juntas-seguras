@@ -203,44 +203,8 @@ export default function SignUp() {
   };
 
   const startIdentityVerification = async () => {
-    if (!userId) return;
-
-    setIsLoading(true);
-    setError("");
-
-    try {
-      // Start identity verification process
-      const response = await fetch('/api/identity/verification', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          userId,
-          type: verificationType,
-          method: VerificationMethod.STRIPE_IDENTITY,
-        }),
-      });
-      
-      const data = await response.json();
-      
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to start identity verification');
-      }
-      
-      // Store verification URL for redirection
-      if (data.verificationUrl) {
-        setIdentityVerificationUrl(data.verificationUrl);
-      } else {
-        // If no URL is provided, registration is complete
-        router.push('/auth/signin?registered=true&mfa=setup');
-      }
-    } catch (err: any) {
-      console.error('Identity verification error:', err);
-      setError(err.message || 'Failed to start identity verification');
-    } finally {
-      setIsLoading(false);
-    }
+    // Path A (P2P coordinator): identity KYC is not required; proceed to sign-in.
+    router.push('/auth/signin?registered=true&mfa=setup');
   };
   
   const handleChangeMfaMethod = async (method: TwoFactorMethod) => {
@@ -420,7 +384,7 @@ export default function SignUp() {
                     type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+1 (570) 855-0384"
+                    placeholder="+1 (555) 010-0199"
                     className="w-full"
                   />
                 </div>
@@ -686,7 +650,7 @@ export default function SignUp() {
                 </Button>
                 
                 <p className="text-xs text-gray-500 text-center">
-                  By continuing, you agree to our <Link href="#" className="text-blue-600 hover:underline">Terms of Service</Link> and <Link href="#" className="text-blue-600 hover:underline">Privacy Policy</Link>.
+                  By continuing, you agree to our <Link href="/terms" className="text-blue-600 hover:underline">Terms of Service</Link> and <Link href="/privacy" className="text-blue-600 hover:underline">Privacy Policy</Link>.
                 </p>
               </div>
             )}

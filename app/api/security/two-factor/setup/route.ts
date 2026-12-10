@@ -4,7 +4,7 @@ import { ActivityType } from '../../../../../types/security';
 import connectToDatabase from '../../../../../lib/db/connect';
 import { getUserModel } from '../../../../../lib/db/models/user';
 import { getCurrentUser } from '../../../../../lib/auth';
-import { logServerActivity } from '../../../../../lib/utils';
+import { recordActivityLog } from '../../../../../lib/services/activity-log';
 import { sendEmailVerificationCode } from '../../../../../lib/services/mfa';
 import { generateBackupCodes } from '../../../../../lib/utils/verification';
 
@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     if (normalizedMethod === 'app') {
       const setup = await startAuthenticatorEnrollment(user, backupCodes);
 
-      logServerActivity(user._id.toString(), ActivityType.TWO_FACTOR_SETUP, { method: 'app' });
+      await recordActivityLog(user._id.toString(), ActivityType.TWO_FACTOR_SETUP, { method: 'app' }, user.email);
 
       return NextResponse.json({
         success: true,
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    logServerActivity(user._id.toString(), ActivityType.TWO_FACTOR_SETUP, { method: 'email' });
+    await recordActivityLog(user._id.toString(), ActivityType.TWO_FACTOR_SETUP, { method: 'email' }, user.email);
 
     return NextResponse.json({
       success: true,

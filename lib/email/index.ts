@@ -4,6 +4,7 @@
  */
 
 import { SMTPProvider } from './providers/smtp';
+import { ResendProvider } from './providers/resend';
 import type {
   SendEmailOptions,
   SendEmailResult,
@@ -28,10 +29,14 @@ import {
 let emailService: EmailService | null = null;
 
 export class EmailService {
-  private provider: SMTPProvider;
+  private provider: SMTPProvider | ResendProvider;
 
   constructor(config: EmailServiceConfig) {
-    this.provider = new SMTPProvider(config);
+    if (process.env.RESEND_API_KEY) {
+      this.provider = new ResendProvider(process.env.RESEND_API_KEY, config.defaultFrom);
+    } else {
+      this.provider = new SMTPProvider(config);
+    }
   }
 
   /**
@@ -175,6 +180,14 @@ export function getEmailService(config?: EmailServiceConfig): EmailService {
     emailService = new EmailService(config || getDefaultConfig());
   }
   return emailService;
+}
+
+/**
+ * Convenience helper to send a single transactional email through the configured provider
+ * (Resend HTTP API when RESEND_API_KEY is set, otherwise SMTP).
+ */
+export async function sendEmail(options: SendEmailOptions): Promise<SendEmailResult> {
+  return getEmailService().send(options);
 }
 
 /**

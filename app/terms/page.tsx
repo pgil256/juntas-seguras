@@ -17,7 +17,7 @@ export default function TermsPage() {
             <FileText className="h-8 w-8 text-blue-600" />
             <h1 className="text-3xl font-bold text-gray-900">Terms of Service</h1>
           </div>
-          <p className="text-sm text-gray-500">Last updated: January 2025</p>
+          <p className="text-sm text-gray-500">Last updated: December 2026</p>
 
           <p className="text-gray-700">
             Welcome to Juntas Seguras. By accessing or using our platform, you agree to be bound by these Terms of Service. Please read them carefully before using our services.
@@ -37,14 +37,19 @@ export default function TermsPage() {
           <section className="space-y-4">
             <h2 className="text-xl font-semibold text-gray-900">2. Description of Service</h2>
             <p className="text-gray-700">
-              Juntas Seguras provides a platform for organizing and participating in community savings pools (also known as "tandas," "roscas," or "susus"). Our platform facilitates:
+              Juntas Seguras provides coordination and record-keeping software for organizing and participating in community savings pools (also known as &quot;juntas,&quot; &quot;tandas,&quot; &quot;ROSCAs,&quot; or &quot;susus&quot;). Our platform provides:
             </p>
             <ul className="list-disc pl-5 text-gray-700 space-y-2">
-              <li>Creation and management of savings pools</li>
-              <li>Tracking of contributions and payouts</li>
-              <li>Communication between pool members</li>
-              <li>Payment processing for contributions</li>
+              <li>Creation and scheduling of rotating savings pools</li>
+              <li>Shared tracking of member-reported contributions and organizer-verified payouts</li>
+              <li>Automated reminders and communication tools between pool members</li>
+              <li>Peer-to-peer payment links and QR codes for off-platform transfers (such as Zelle, Venmo, Cash App, or PayPal)</li>
             </ul>
+            <div className="p-4 bg-blue-50 rounded-md border border-blue-100">
+              <p className="text-sm text-blue-900">
+                <span className="font-medium">No Custody or Payment Processing:</span> Juntas Seguras is not a bank, escrow agent, or money transmitter. We do not hold, transmit, or take custody of any user funds. All monetary transfers occur directly between participants on third-party payment platforms of their choice.
+              </p>
+            </div>
           </section>
 
           <Separator />

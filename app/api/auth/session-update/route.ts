@@ -1,12 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getCurrentUser } from '../../../../lib/auth';
 
 /**
- * Clients may refresh their session after the verification service records success.
+ * Clients may check verified session status after MFA completes.
+ * SECURITY: Never clears pendingMfaVerification here — MFA completion is only
+ * recorded through verified MFA endpoints.
  */
-export async function POST(req: NextRequest) {
+export async function POST() {
   try {
-    // Get current user with proper validation
     const userResult = await getCurrentUser();
     if (userResult.error) {
       return NextResponse.json(
@@ -14,6 +15,7 @@ export async function POST(req: NextRequest) {
         { status: userResult.error.status }
       );
     }
+
     if (userResult.user.pendingMfaVerification) {
       return NextResponse.json(
         { error: 'Verification is still pending' },
@@ -21,15 +23,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Return success
     return NextResponse.json({
       success: true,
-      message: 'Session updated successfully'
+      message: 'Session verified',
+      mfaVerified: true,
     });
   } catch (error) {
-    console.error('Error updating session:', error);
+    console.error('Error verifying session:', error);
     return NextResponse.json(
-      { error: 'Failed to update session' },
+      { error: 'Failed to verify session' },
       { status: 500 }
     );
   }

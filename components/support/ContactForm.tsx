@@ -372,67 +372,6 @@ export default function ContactForm({
             />
           </div>
           
-          {/* File Attachments */}
-          <div className="space-y-2">
-            <Label htmlFor="attachments" className="flex items-center">
-              <FileUp className="h-4 w-4 mr-1" />
-              <span>Attachments</span>
-              <span className="text-xs text-gray-500 ml-2">(Optional, up to 5 files)</span>
-            </Label>
-            <div className="border border-gray-200 rounded-md p-4 bg-gray-50">
-              {/* Attachment list */}
-              {attachments.length > 0 && (
-                <div className="mb-3 space-y-2">
-                  {attachments.map((file, index) => (
-                    <div key={index} className="flex items-center justify-between bg-white p-2 rounded border">
-                      <div className="flex items-center text-sm">
-                        <FileUp className="h-4 w-4 mr-2 text-blue-500" />
-                        <span className="truncate max-w-[200px]">{file.name}</span>
-                        <span className="ml-2 text-xs text-gray-500">
-                          ({(file.size / 1024).toFixed(1)} KB)
-                        </span>
-                      </div>
-                      <Button 
-                        type="button" 
-                        variant="ghost" 
-                        size="sm" 
-                        onClick={() => removeAttachment(index)}
-                        className="h-6 w-6 p-0"
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              
-              {/* File input */}
-              <div className="flex items-center">
-                <input
-                  id="attachments"
-                  type="file"
-                  multiple
-                  onChange={handleFileChange}
-                  className="hidden"
-                  disabled={attachments.length >= 5}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => document.getElementById('attachments')?.click()}
-                  disabled={attachments.length >= 5}
-                >
-                  <FileUp className="h-4 w-4 mr-2" />
-                  {attachments.length > 0 ? 'Add Another File' : 'Attach Files'}
-                </Button>
-                <span className="ml-3 text-xs text-gray-500">
-                  Supported formats: PDF, JPG, PNG, DOC
-                </span>
-              </div>
-            </div>
-          </div>
-          
           {/* Current Priority */}
           <div className="pt-3 border-t mt-6">
             <div className="flex items-center justify-between">
@@ -454,7 +393,7 @@ export default function ContactForm({
           </div>
           
           <p className="text-xs text-gray-500">
-            By submitting this form, you agree to our <a href="#" className="text-blue-600 hover:underline">Privacy Policy</a> and consent to us using your information to respond to your inquiry.
+            By submitting this form, you agree to our <a href="/privacy" className="text-blue-600 hover:underline">Privacy Policy</a> and consent to us using your information to respond to your inquiry.
           </p>
         </CardContent>
         <CardFooter className="flex justify-between">

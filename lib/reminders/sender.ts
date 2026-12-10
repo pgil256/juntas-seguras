@@ -521,6 +521,8 @@ export async function retryFailedReminders(maxRetries: number = 3): Promise<{
 }> {
   await connectToDatabase();
   const SentReminder = getSentReminderModel();
+  const { getPoolModel } = await import('../db/models/pool');
+  const PoolModel = getPoolModel();
 
   // Find failed reminders that haven't exceeded max retries
   const failedReminders = await SentReminder.find({
@@ -536,11 +538,12 @@ export async function retryFailedReminders(maxRetries: number = 3): Promise<{
   };
 
   for (const failedReminder of failedReminders) {
-    // Reconstruct pending reminder from sent reminder
+    // Load real pool details so retried emails never send empty names or $0 amounts
+    const pool = await PoolModel.findById(failedReminder.poolId).lean() as any;
     const pendingReminder: PendingReminder = {
       scheduleId: failedReminder.scheduleId,
       poolId: failedReminder.poolId,
-      poolName: '', // Will use default
+      poolName: pool?.name || 'Your Savings Pool',
       userId: failedReminder.userId,
       memberName: failedReminder.memberName,
       memberEmail: failedReminder.memberEmail,
@@ -548,8 +551,8 @@ export async function retryFailedReminders(maxRetries: number = 3): Promise<{
       round: failedReminder.round,
       channel: failedReminder.channel,
       eventDate: failedReminder.eventDate,
-      contributionAmount: 0, // Will use template defaults
-      frequency: '',
+      contributionAmount: pool?.contributionAmount || 0,
+      frequency: pool?.frequency || 'weekly',
     };
 
     const result = await sendReminder(pendingReminder);

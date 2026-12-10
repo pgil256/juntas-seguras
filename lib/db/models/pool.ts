@@ -113,7 +113,7 @@ const PoolSchema = new Schema({
     default: PoolStatus.ACTIVE
   },
   totalAmount: { type: Number, default: 0 },
-  contributionAmount: { type: Number, required: true, min: 1, max: 20 },
+  contributionAmount: { type: Number, required: true, min: 1, max: 10000 },
   frequency: { type: String, required: true },
   startDate: { type: Date },
   currentRound: { type: Number, default: 0 },

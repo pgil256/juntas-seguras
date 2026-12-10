@@ -30,6 +30,9 @@ import { DirectMessage, getSortedParticipants } from '../../../../../../lib/db/m
 import { Pool } from '../../../../../../lib/db/models/pool';
 import { User } from '../../../../../../lib/db/models/user';
 import { getCurrentUser } from '../../../../../../lib/auth';
+import { isPoolMember } from '../../../../../../lib/auth/pool-access';
+import { recordActivityLog } from '../../../../../../lib/services/activity-log';
+import { ActivityType } from '../../../../../../types/security';
 import { isValidObjectId } from '../../../../../../lib/utils/objectId';
 import mongoose from 'mongoose';
 
@@ -88,6 +91,13 @@ export async function GET(
       );
     }
 
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
+      );
+    }
+
     // The memberId might be a number (legacy) or a string ObjectId
     // For new users, it should be a valid ObjectId
     let otherUserId: string;
@@ -116,9 +126,9 @@ export async function GET(
     // Get sorted participants array for consistent querying
     const sortedParticipants = getSortedParticipants(userId, otherUserId);
 
-    // Build query
+    // Build query using pool._id (avoid CastError on UUID string poolId)
     const query: any = {
-      poolId: new mongoose.Types.ObjectId(poolId),
+      poolId: pool._id,
       participants: { $all: sortedParticipants },
       deleted: false
     };
@@ -148,7 +158,7 @@ export async function GET(
     // Mark messages as read (fire and forget)
     DirectMessage.updateMany(
       {
-        poolId: new mongoose.Types.ObjectId(poolId),
+        poolId: pool._id,
         participants: { $all: sortedParticipants },
         senderId: new mongoose.Types.ObjectId(otherUserId),  // Only messages from the other user
         readAt: null,
@@ -248,6 +258,13 @@ export async function POST(
       );
     }
 
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
+      );
+    }
+
     // Resolve the recipient user ID (handle legacy numeric IDs)
     let recipientUserId: string;
     if (mongoose.Types.ObjectId.isValid(memberId.toString())) {
@@ -280,9 +297,9 @@ export async function POST(
     // Get sorted participants for consistent storage
     const sortedParticipants = getSortedParticipants(userId, recipientUserId);
 
-    // Create the direct message
+    // Create the direct message using pool._id
     const newMessage = await DirectMessage.create({
-      poolId: new mongoose.Types.ObjectId(poolId),
+      poolId: pool._id,
       participants: sortedParticipants,
       senderId: new mongoose.Types.ObjectId(userId),
       senderName,
@@ -326,18 +343,8 @@ export async function POST(
  * Helper function to log user activity
  */
 async function logActivity(userId: string, type: string, metadata: any) {
-  try {
-    const baseUrl = process.env.NEXTAUTH_URL || 'http://localhost:3000';
-    await fetch(`${baseUrl}/api/security/activity-log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        type,
-        metadata
-      })
-    });
-  } catch (error) {
-    console.error('Failed to log activity:', error);
-  }
+  await recordActivityLog(userId, ActivityType.PROFILE_UPDATE, {
+    event: type,
+    ...metadata,
+  });
 }

@@ -3,6 +3,8 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { signOut } from "next-auth/react";
+import { useToast } from "../../hooks/use-toast";
 import {
   User,
   Mail,
@@ -112,6 +114,7 @@ interface PayoutMethods {
 
 export default function SettingsPage() {
   const router = useRouter();
+  const { toast } = useToast();
   const [showPasswordFields, setShowPasswordFields] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -436,14 +439,66 @@ export default function SettingsPage() {
   };
 
   const changePassword = async () => {
-    // In a real app, this would call an API to change the password
-    // Password change logic would go here
-    
-    // Reset fields and hide the form
-    setPasswords({ current: "", new: "", confirm: "" });
-    setShowPasswordFields(false);
-    
-    // Password changed successfully
+    if (!passwords.current || !passwords.new || !passwords.confirm) {
+      toast({
+        variant: "destructive",
+        title: "Missing fields",
+        description: "Please fill in your current password and new password.",
+      });
+      return;
+    }
+
+    if (passwords.new.length < 8) {
+      toast({
+        variant: "destructive",
+        title: "Password too short",
+        description: "New password must be at least 8 characters long.",
+      });
+      return;
+    }
+
+    if (passwords.new !== passwords.confirm) {
+      toast({
+        variant: "destructive",
+        title: "Passwords do not match",
+        description: "Please make sure your new password and confirmation match.",
+      });
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/users/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: passwords.current,
+          newPassword: passwords.new,
+        }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        toast({
+          variant: "destructive",
+          title: "Password change failed",
+          description: data.error || "Unable to update your password.",
+        });
+        return;
+      }
+
+      setPasswords({ current: "", new: "", confirm: "" });
+      setShowPasswordFields(false);
+      toast({
+        title: "Password updated",
+        description: "Your password has been changed successfully.",
+      });
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Something went wrong while changing your password.",
+      });
+    }
   };
 
   const saveNotifications = async () => {
@@ -476,12 +531,30 @@ export default function SettingsPage() {
     }
   };
 
-  const deleteAccount = () => {
-    // In a real app, this would call an API to delete the account
-    // Account deletion logic would go here
-    
-    // Redirect to login or home
-    router.push("/");
+  const deleteAccount = async () => {
+    try {
+      const response = await fetch("/api/users/account", {
+        method: "DELETE",
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        toast({
+          variant: "destructive",
+          title: "Unable to delete account",
+          description: data.error || "Please resolve active pools before deleting your account.",
+        });
+        return;
+      }
+
+      await signOut({ callbackUrl: "/" });
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to delete account. Please try again.",
+      });
+    }
   };
 
   const getInitials = (name: string) => {

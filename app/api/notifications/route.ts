@@ -204,6 +204,7 @@ export async function POST(request: NextRequest) {
           const prefIndex = currentPreferences.findIndex((p: NotificationPreference) => p.id === id);
           if (prefIndex !== -1) {
             // Toggle the value
+            if (!['email', 'push', 'inApp'].includes(type)) return NextResponse.json({ error: 'Invalid preference channel' }, { status: 400 });
             const pref = currentPreferences[prefIndex] as unknown as Record<string, boolean>;
             const currentValue = pref[type];
             pref[type] = !currentValue;
@@ -245,6 +246,13 @@ export async function POST(request: NextRequest) {
 
 // To create a new notification (for testing purposes)
 export async function PUT(request: NextRequest) {
+  return NextResponse.json(
+    { error: 'Manual notification creation is disabled' },
+    { status: 405 }
+  );
+}
+
+async function _unusedPutReference(request: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
     

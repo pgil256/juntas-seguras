@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { applySecurityHeaders, rateLimit } from './middleware/security';
+import { applySecurityHeaders, rateLimitAsync } from './middleware/security';
 
-// List of public routes that don't require authentication
-const publicRoutes = [
+// Public page routes that do not require authentication
+const publicPageRoutes = [
   '/',
   '/auth/signin',
   '/auth/signup',
@@ -13,27 +13,49 @@ const publicRoutes = [
   '/auth/reset-password',
   '/help',
   '/help/documentation',
+  '/help/contact',
+  '/opengraph-image',
   '/privacy',
   '/terms',
-  '/api/auth', // Allow all NextAuth routes (signin, callback, session, providers, etc.)
 ];
 
-// List of API routes that require authentication
-const protectedApiRoutes = [
-  '/api/pools',
-  '/api/payments',
-  '/api/notifications',
-  '/api/users',
-  '/api/admin',
-  '/api/audit',
-  '/api/security',
+// Public API routes (unauthenticated auth flows + health check)
+const publicApiRoutes = [
+  '/api/health',
+  '/api/auth/signin',
+  '/api/auth/signout',
+  '/api/auth/callback',
+  '/api/auth/session',
+  '/api/auth/csrf',
+  '/api/auth/providers',
+  '/api/auth/error',
+  '/api/auth/register',
+  '/api/auth/verify',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/send-verification-code',
+  '/api/auth/check-token',
 ];
 
-// List of routes that require MFA verification
-const mfaProtectedRoutes = [
-  '/settings/security',
-  '/admin',
+// API routes allowed while a user has a pending MFA challenge
+const mfaPendingAllowedApiRoutes = [
+  '/api/auth/verify-mfa',
+  '/api/auth/resend-mfa',
+  '/api/auth/signout',
+  '/api/auth/session',
+  '/api/auth/csrf',
 ];
+
+// Explicit static asset extensions allowed without auth (prevents dot-in-path auth bypass)
+const STATIC_ASSET_REGEX = /\.(?:ico|png|jpg|jpeg|gif|webp|avif|svg|css|js|map|woff|woff2|ttf|eot|txt|xml|json)$/i;
+
+function matchesRouteList(pathname: string, routes: string[]): boolean {
+  return routes.some((route) =>
+    route === '/'
+      ? pathname === '/'
+      : pathname === route || pathname.startsWith(route + '/')
+  );
+}
 
 export default async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -41,110 +63,102 @@ export default async function middleware(request: NextRequest) {
   const secureResponse = (response: NextResponse) =>
     applySecurityHeaders(response, request);
 
-  // Webhooks (e.g. Stripe) authenticate via a signed payload, not a session.
-  // Bypass rate limiting and auth so provider events are never 401'd or dropped;
-  // the route itself verifies the signature before trusting anything.
-  if (pathname.startsWith('/api/webhooks/')) {
+  // Webhooks and scheduled cron jobs authenticate via signature or CRON_SECRET, not cookies.
+  // The route handlers themselves verify signatures/secrets before trusting any input.
+  if (pathname.startsWith('/api/webhooks/') || pathname.startsWith('/api/cron/')) {
     return secureResponse(NextResponse.next());
   }
 
   if (pathname.startsWith('/api/')) {
-    const limitedResponse = rateLimit(request);
+    const limitedResponse = await rateLimitAsync(request);
     if (limitedResponse) {
       return secureResponse(limitedResponse);
     }
   }
-  
-  // Allow public routes
-  if (publicRoutes.some(route => pathname === route || pathname.startsWith(route + '/'))) {
-    return secureResponse(NextResponse.next());
-  }
-  
-  // Allow static files and Next.js internal routes
+
+  // Allow static files and Next.js internal routes (never bypass auth for dotted API paths)
   if (
     pathname.startsWith('/_next') ||
     pathname.startsWith('/images') ||
     pathname.startsWith('/favicon') ||
-    pathname.includes('.')
+    (!pathname.startsWith('/api/') && STATIC_ASSET_REGEX.test(pathname))
   ) {
     return secureResponse(NextResponse.next());
   }
-  
-  try {
-    const isProtectedApiRoute = protectedApiRoutes.some(
-      route => pathname === route || pathname.startsWith(route + '/')
-    );
 
-    // Check for authentication token
-    const token = await getToken({ 
-      req: request, 
-      secret: process.env.NEXTAUTH_SECRET 
+  // Allow explicitly public page & API routes
+  if (
+    matchesRouteList(pathname, publicPageRoutes) ||
+    matchesRouteList(pathname, publicApiRoutes)
+  ) {
+    return secureResponse(NextResponse.next());
+  }
+
+  // Allow unauthenticated POST to /api/support/tickets (public contact form)
+  if (pathname === '/api/support/tickets' && request.method === 'POST') {
+    return secureResponse(NextResponse.next());
+  }
+
+  try {
+    const token = await getToken({
+      req: request,
+      secret: process.env.NEXTAUTH_SECRET,
     });
-    
-    // Redirect to signin if no token
+
     if (!token) {
-      // For API routes, return 401
-      if (pathname.startsWith('/api/') || isProtectedApiRoute) {
-        return secureResponse(new NextResponse(
-          JSON.stringify({ error: 'Authentication required' }),
-          { status: 401, headers: { 'content-type': 'application/json' } }
-        ));
+      if (pathname.startsWith('/api/')) {
+        return secureResponse(
+          new NextResponse(
+            JSON.stringify({ error: 'Authentication required' }),
+            { status: 401, headers: { 'content-type': 'application/json' } }
+          )
+        );
       }
-      
-      // For regular routes, redirect to signin
+
       const signInUrl = new URL('/auth/signin', request.url);
       signInUrl.searchParams.set('callbackUrl', pathname);
       return secureResponse(NextResponse.redirect(signInUrl));
     }
-    
-    // Check if MFA is required but not completed
-    if (token.requiresMfa && pathname !== '/mfa/verify') {
-      // Allow API calls for MFA verification
-      if (pathname.startsWith('/api/auth/verify-mfa') || 
-          pathname.startsWith('/api/auth/resend-mfa')) {
+
+    // Enforce pending MFA challenge across both page and API routes
+    if (token.requiresMfa) {
+      if (pathname === '/mfa/verify' || matchesRouteList(pathname, mfaPendingAllowedApiRoutes)) {
         return secureResponse(NextResponse.next());
       }
-      
-      // Redirect to MFA verification
+
+      if (pathname.startsWith('/api/')) {
+        return secureResponse(
+          new NextResponse(
+            JSON.stringify({ error: 'MFA verification required', requiresMfa: true }),
+            { status: 403, headers: { 'content-type': 'application/json' } }
+          )
+        );
+      }
+
       return secureResponse(NextResponse.redirect(new URL('/mfa/verify', request.url)));
     }
-    
-    // Check for MFA-protected routes that require additional verification
-    if (mfaProtectedRoutes.some(route => pathname.startsWith(route))) {
-      // You could implement additional MFA checks here if needed
-      // For now, just ensure the user has completed initial MFA
-      if (!token.mfaSetupComplete) {
-        return secureResponse(NextResponse.redirect(new URL('/mfa/setup', request.url)));
-      }
-    }
-    
+
     return secureResponse(NextResponse.next());
   } catch (error) {
     console.error('Middleware error:', error);
-    // SECURITY: Never fail-open - redirect to signin or return 401
+    // SECURITY: Never fail-open
     if (pathname.startsWith('/api/')) {
-      return secureResponse(new NextResponse(
-        JSON.stringify({ error: 'Authentication error' }),
-        { status: 401, headers: { 'content-type': 'application/json' } }
-      ));
+      return secureResponse(
+        new NextResponse(
+          JSON.stringify({ error: 'Authentication error' }),
+          { status: 401, headers: { 'content-type': 'application/json' } }
+        )
+      );
     }
-    // For page routes, redirect to signin
+
     const signInUrl = new URL('/auth/signin', request.url);
     signInUrl.searchParams.set('error', 'SessionError');
     return secureResponse(NextResponse.redirect(signInUrl));
   }
 }
 
-// Configure which routes the middleware should run on
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - public folder
-     */
     '/((?!_next/static|_next/image|favicon.ico|public).*)',
   ],
 };

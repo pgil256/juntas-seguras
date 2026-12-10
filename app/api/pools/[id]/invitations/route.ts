@@ -10,6 +10,9 @@ import { User } from '../../../../../lib/db/models/user';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { createNotification, NotificationTemplates } from '../../../../../lib/services/notifications';
+import { escapeHtml } from '../../../../../lib/auth/pool-access';
+import { recordActivityLog } from '../../../../../lib/services/activity-log';
+import { ActivityType } from '../../../../../types/security';
 
 // Create email transporter
 const getEmailTransporter = () => {
@@ -338,8 +341,8 @@ export async function PATCH(
       );
     }
     
-    // Find and update invitation
-    const invitation = await PoolInvitation.findById(invitationId);
+    // Find and update invitation (scoped strictly to this pool to prevent cross-pool IDOR)
+    const invitation = await PoolInvitation.findOne({ _id: invitationId, poolId: pool.id });
     
     if (!invitation) {
       return NextResponse.json(
@@ -439,8 +442,8 @@ export async function DELETE(
       );
     }
     
-    // Find and delete invitation
-    const invitation = await PoolInvitation.findByIdAndDelete(invitationId);
+    // Find and delete invitation (scoped strictly to this pool to prevent cross-pool IDOR)
+    const invitation = await PoolInvitation.findOneAndDelete({ _id: invitationId, poolId: pool.id });
     
     if (!invitation) {
       return NextResponse.json(
@@ -492,18 +495,18 @@ async function sendInvitationEmail(invitation: any, pool: any, inviter: any) {
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2>You've been invited to join a savings pool!</h2>
-          <p>Hello${invitation.name ? ' ' + invitation.name : ''},</p>
-          <p>${inviter.name || inviter.email} has invited you to join the savings pool "${pool.name}".</p>
+          <p>Hello${invitation.name ? ' ' + escapeHtml(invitation.name) : ''},</p>
+          <p>${escapeHtml(inviter.name || inviter.email)} has invited you to join the savings pool "${escapeHtml(pool.name)}".</p>
 
           <div style="background: #f5f5f5; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3>Pool Details:</h3>
             <ul style="list-style: none; padding: 0;">
-              <li><strong>Pool Name:</strong> ${pool.name}</li>
+              <li><strong>Pool Name:</strong> ${escapeHtml(pool.name)}</li>
               <li><strong>Contribution Amount:</strong> $${pool.contributionAmount}</li>
-              <li><strong>Frequency:</strong> ${pool.frequency}</li>
+              <li><strong>Frequency:</strong> ${escapeHtml(pool.frequency)}</li>
               <li><strong>Current Members:</strong> ${pool.members.length}</li>
             </ul>
-            ${invitation.message ? `<p><strong>Personal Message:</strong> ${invitation.message}</p>` : ''}
+            ${invitation.message ? `<p><strong>Personal Message:</strong> ${escapeHtml(invitation.message)}</p>` : ''}
           </div>
 
           <p>To accept this invitation, click the link below:</p>
@@ -564,17 +567,8 @@ If you didn't expect this invitation, you can safely ignore this email.
 
 // Helper function to log activity
 async function logActivity(userId: string, type: string, metadata: any) {
-  try {
-    await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/security/activity-log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        type,
-        metadata
-      })
-    });
-  } catch (error) {
-    console.error('Failed to log activity:', error);
-  }
+  await recordActivityLog(userId, ActivityType.PROFILE_UPDATE, {
+    event: type,
+    ...metadata,
+  });
 }

@@ -154,8 +154,8 @@ export default function AdminSupportDashboard() {
   };
   
   // Render tickets table
-  const renderTicketsTable = () => {
-    if (filteredTickets.length === 0) {
+  const renderTicketsTable = (subset: SupportTicket[] = filteredTickets) => {
+    if (subset.length === 0) {
       return (
         <div className="p-8 text-center">
           <Inbox className="h-10 w-10 mx-auto text-gray-300 mb-2" />
@@ -181,7 +181,7 @@ export default function AdminSupportDashboard() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {filteredTickets.map((ticket) => (
+          {subset.map((ticket) => (
             <TableRow key={ticket.id}>
               <TableCell className="font-mono text-xs">{ticket.id}</TableCell>
               <TableCell className="font-medium">
@@ -318,7 +318,7 @@ export default function AdminSupportDashboard() {
                   <div className="flex items-center">
                     <span className="font-medium">{stats.open}</span>
                     <span className="text-sm text-gray-500 ml-2">
-                      ({Math.round((stats.open / stats.total) * 100)}%)
+                      ({stats.total > 0 ? Math.round((stats.open / stats.total) * 100) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -331,7 +331,7 @@ export default function AdminSupportDashboard() {
                   <div className="flex items-center">
                     <span className="font-medium">{stats.inProgress}</span>
                     <span className="text-sm text-gray-500 ml-2">
-                      ({Math.round((stats.inProgress / stats.total) * 100)}%)
+                      ({stats.total > 0 ? Math.round((stats.inProgress / stats.total) * 100) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -344,7 +344,7 @@ export default function AdminSupportDashboard() {
                   <div className="flex items-center">
                     <span className="font-medium">{stats.waiting}</span>
                     <span className="text-sm text-gray-500 ml-2">
-                      ({Math.round((stats.waiting / stats.total) * 100)}%)
+                      ({stats.total > 0 ? Math.round((stats.waiting / stats.total) * 100) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -357,7 +357,7 @@ export default function AdminSupportDashboard() {
                   <div className="flex items-center">
                     <span className="font-medium">{stats.resolved}</span>
                     <span className="text-sm text-gray-500 ml-2">
-                      ({Math.round((stats.resolved / stats.total) * 100)}%)
+                      ({stats.total > 0 ? Math.round((stats.resolved / stats.total) * 100) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -370,7 +370,7 @@ export default function AdminSupportDashboard() {
                   <div className="flex items-center">
                     <span className="font-medium">{stats.closed}</span>
                     <span className="text-sm text-gray-500 ml-2">
-                      ({Math.round((stats.closed / stats.total) * 100)}%)
+                      ({stats.total > 0 ? Math.round((stats.closed / stats.total) * 100) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -393,7 +393,7 @@ export default function AdminSupportDashboard() {
                     <div className="flex items-center">
                       <span className="font-medium">{count}</span>
                       <span className="text-sm text-gray-500 ml-2">
-                        ({Math.round((count / stats.total) * 100)}%)
+                        ({stats.total > 0 ? Math.round((count / stats.total) * 100) : 0}%)
                       </span>
                     </div>
                   </div>
@@ -467,14 +467,14 @@ export default function AdminSupportDashboard() {
                   
                   <div className="flex space-x-2">
                     <Select
-                      value={statusFilter || ''}
-                      onValueChange={(value) => setStatusFilter(value || null)}
+                      value={statusFilter || 'all'}
+                      onValueChange={(value) => setStatusFilter(value === 'all' ? null : value)}
                     >
                       <SelectTrigger className="w-[150px]">
                         <SelectValue placeholder="Status" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="">All Statuses</SelectItem>
+                        <SelectItem value="all">All Statuses</SelectItem>
                         {Object.values(TicketStatus).map((status) => (
                           <SelectItem key={status} value={status}>
                             {formatStatus(status)}
@@ -484,14 +484,14 @@ export default function AdminSupportDashboard() {
                     </Select>
                     
                     <Select
-                      value={priorityFilter || ''}
-                      onValueChange={(value) => setPriorityFilter(value || null)}
+                      value={priorityFilter || 'all'}
+                      onValueChange={(value) => setPriorityFilter(value === 'all' ? null : value)}
                     >
                       <SelectTrigger className="w-[150px]">
                         <SelectValue placeholder="Priority" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="">All Priorities</SelectItem>
+                        <SelectItem value="all">All Priorities</SelectItem>
                         {Object.values(TicketPriority).map((priority) => (
                           <SelectItem key={priority} value={priority}>
                             {priority.charAt(0).toUpperCase() + priority.slice(1)}
@@ -530,19 +530,19 @@ export default function AdminSupportDashboard() {
                   </TabsList>
                   
                   <TabsContent value="all" className="mt-0">
-                    {renderTicketsTable()}
+                    {renderTicketsTable(filteredTickets)}
                   </TabsContent>
                   
                   <TabsContent value="open" className="mt-0">
-                    {renderTicketsTable()}
+                    {renderTicketsTable(filteredTickets.filter((t) => t.status === TicketStatus.OPEN || t.status === TicketStatus.IN_PROGRESS))}
                   </TabsContent>
                   
                   <TabsContent value="waiting" className="mt-0">
-                    {renderTicketsTable()}
+                    {renderTicketsTable(filteredTickets.filter((t) => t.status === TicketStatus.WAITING))}
                   </TabsContent>
                   
                   <TabsContent value="urgent" className="mt-0">
-                    {renderTicketsTable()}
+                    {renderTicketsTable(filteredTickets.filter((t) => t.priority === TicketPriority.URGENT || t.priority === TicketPriority.HIGH))}
                   </TabsContent>
                 </Tabs>
               )}

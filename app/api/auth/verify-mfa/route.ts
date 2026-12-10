@@ -88,6 +88,33 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Enforce lockout BEFORE verifying the code to prevent brute-force guessing
+    const existingFailedAttempts = parseInt(
+      (user.metadata?.get('mfaFailedAttempts') as string) || '0',
+      10
+    );
+    const lastFailedRaw = user.metadata?.get('lastFailedAttempt') as string | undefined;
+    const LOCKOUT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+    if (existingFailedAttempts >= 5 && lastFailedRaw) {
+      const elapsed = Date.now() - new Date(lastFailedRaw).getTime();
+      if (elapsed < LOCKOUT_WINDOW_MS) {
+        const retryAfter = Math.ceil((LOCKOUT_WINDOW_MS - elapsed) / 1000);
+        return NextResponse.json(
+          {
+            error: `Too many failed attempts. Please wait ${Math.ceil(retryAfter / 60)} minute(s) before trying again.`,
+            tooManyAttempts: true,
+            retryAfter,
+          },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+        );
+      }
+      // Lockout window elapsed — reset counter
+      await UserModel.findByIdAndUpdate(user._id, {
+        $set: { 'metadata.mfaFailedAttempts': '0' },
+        $unset: { 'metadata.lastFailedAttempt': '' },
+      });
+    }
+
     // Verify MFA code based on the method (email or TOTP app only)
     let mfaValid = false;
     const mfaMethod = token.mfaMethod || user.twoFactorAuth.method || 'email';

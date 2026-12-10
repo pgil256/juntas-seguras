@@ -17,7 +17,7 @@ export default function PrivacyPage() {
             <Shield className="h-8 w-8 text-blue-600" />
             <h1 className="text-3xl font-bold text-gray-900">Privacy Policy</h1>
           </div>
-          <p className="text-sm text-gray-500">Last updated: January 2025</p>
+          <p className="text-sm text-gray-500">Last updated: December 2026</p>
 
           <p className="text-gray-700">
             At Juntas Seguras, we take your privacy seriously. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our community savings pool platform.
@@ -46,14 +46,14 @@ export default function PrivacyPage() {
               </div>
 
               <div>
-                <h3 className="font-medium text-gray-900">Financial Information</h3>
+                <h3 className="font-medium text-gray-900">Pool &amp; Payment Coordination Information</h3>
                 <p className="mt-1 text-gray-700">
-                  To facilitate pool contributions and payouts, we may collect:
+                  Juntas Seguras is a coordination and ledger platform—we do not hold funds, process payments, or collect credit card or bank account numbers. To help members coordinate peer-to-peer transfers, we store only:
                 </p>
                 <ul className="mt-2 list-disc pl-5 text-gray-700 space-y-1">
-                  <li>Payment method details (processed through secure third-party providers)</li>
-                  <li>Transaction history within the platform</li>
-                  <li>Contribution and payout records</li>
+                  <li>Peer-to-peer payment handles or Zelle QR details you voluntarily configure (e.g., Venmo, PayPal, Cash App, Zelle)</li>
+                  <li>Self-reported contribution confirmations and pool admin verification timestamps</li>
+                  <li>Pool payout schedules and activity audit logs</li>
                 </ul>
               </div>
 
@@ -84,7 +84,7 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-5 text-gray-700 space-y-2">
               <li>Create and manage your account</li>
               <li>Facilitate participation in savings pools</li>
-              <li>Process contributions and distribute payouts</li>
+              <li>Coordinate pool schedules and record member-confirmed contributions and admin-verified payouts</li>
               <li>Send important notifications about your pools and account</li>
               <li>Provide customer support and respond to inquiries</li>
               <li>Improve our platform and develop new features</li>
@@ -104,7 +104,7 @@ export default function PrivacyPage() {
             <p className="text-gray-700">We do not sell your personal information. We may share your information only in the following circumstances:</p>
             <ul className="list-disc pl-5 text-gray-700 space-y-2">
               <li><span className="font-medium">With Pool Members:</span> Your name and contribution status may be visible to other members of pools you join</li>
-              <li><span className="font-medium">Service Providers:</span> We work with trusted third parties who help us operate our platform (payment processors, hosting providers)</li>
+              <li><span className="font-medium">Service Providers:</span> We work with trusted infrastructure providers who help us operate our platform (database hosting, application hosting, and transactional email delivery)</li>
               <li><span className="font-medium">Legal Requirements:</span> When required by law, court order, or government request</li>
               <li><span className="font-medium">Protection:</span> To protect the rights, property, or safety of Juntas Seguras, our users, or others</li>
             </ul>
@@ -123,10 +123,10 @@ export default function PrivacyPage() {
             </p>
             <ul className="list-disc pl-5 text-gray-700 space-y-2">
               <li>Encryption of data in transit and at rest</li>
-              <li>Secure authentication with optional two-factor authentication</li>
-              <li>Regular security assessments and updates</li>
+              <li>Mandatory two-factor authentication (email code or TOTP authenticator app) for all user accounts</li>
+              <li>Regular security assessments, rate limiting, and audit logging</li>
               <li>Limited access to personal data by authorized personnel only</li>
-              <li>Secure payment processing through PCI-compliant providers</li>
+              <li>Zero storage of credit card numbers, CVVs, or bank routing/account numbers</li>
             </ul>
           </section>
 
@@ -139,7 +139,7 @@ export default function PrivacyPage() {
             </div>
 
             <p className="text-gray-700">
-              We use essential cookies to maintain your session and remember your preferences. We may also use analytics cookies to understand how users interact with our platform. You can control cookie settings through your browser.
+              We use essential, first-party cookies strictly required to maintain your authenticated session, enforce CSRF protection, and remember your preferences. We do not use third-party advertising cookies. You can manage cookies through your browser settings, though disabling essential cookies will prevent you from signing in.
             </p>
           </section>
 

@@ -22,6 +22,7 @@ import { Discussion, DiscussionType } from '../../../../../lib/db/models/discuss
 import { DiscussionReadReceipt } from '../../../../../lib/db/models/discussionReadReceipt';
 import { Pool } from '../../../../../lib/db/models/pool';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { isPoolMember } from '../../../../../lib/auth/pool-access';
 import { processMentions, parseMentions } from '../../../../../lib/activity/mentions';
 
 /**
@@ -69,6 +70,13 @@ export async function GET(
       return NextResponse.json(
         { error: 'Pool not found' },
         { status: 404 }
+      );
+    }
+
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
       );
     }
 
@@ -246,6 +254,13 @@ export async function POST(
       return NextResponse.json(
         { error: 'Pool not found' },
         { status: 404 }
+      );
+    }
+
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
       );
     }
 

@@ -17,6 +17,7 @@ import { DiscussionReadReceipt } from '../../../../../../lib/db/models/discussio
 import { DiscussionMention } from '../../../../../../lib/db/models/discussionMention';
 import { Pool } from '../../../../../../lib/db/models/pool';
 import { getCurrentUser } from '../../../../../../lib/auth';
+import { isPoolMember } from '../../../../../../lib/auth/pool-access';
 import { processMentions } from '../../../../../../lib/activity/mentions';
 
 /**
@@ -63,6 +64,13 @@ export async function GET(
       return NextResponse.json(
         { error: 'Pool not found' },
         { status: 404 }
+      );
+    }
+
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
       );
     }
 
@@ -217,6 +225,13 @@ export async function PUT(
       );
     }
 
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
+      );
+    }
+
     // Find the discussion
     const discussionObjectId = new mongoose.Types.ObjectId(discussionId);
     const discussion = await Discussion.findOne({
@@ -297,6 +312,12 @@ export async function PUT(
     }
 
     if (title !== undefined && discussion.type === DiscussionType.ANNOUNCEMENT) {
+      if (!isAuthor && !isAdmin) {
+        return NextResponse.json(
+          { error: 'Only the author or pool admin can update announcement titles' },
+          { status: 403 }
+        );
+      }
       update.title = title.trim();
     }
 
@@ -388,6 +409,13 @@ export async function DELETE(
       return NextResponse.json(
         { error: 'Pool not found' },
         { status: 404 }
+      );
+    }
+
+    if (!isPoolMember(pool, user)) {
+      return NextResponse.json(
+        { error: 'You are not a member of this pool' },
+        { status: 403 }
       );
     }
 

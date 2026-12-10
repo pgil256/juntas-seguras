@@ -34,18 +34,24 @@ const ENV_VAR_CONFIG: EnvVarConfig[] = [
     validate: (v) => v.length >= 32,
     errorMessage: 'NEXTAUTH_SECRET must be at least 32 characters long',
   },
-  // Email
+  // Email (required unless RESEND_API_KEY is configured — checked below)
   {
     name: 'EMAIL_USER',
-    required: true,
+    required: false,
   },
   {
     name: 'EMAIL_PASSWORD',
-    required: true,
+    required: false,
   },
   {
     name: 'EMAIL_FROM',
     required: 'production',
+  },
+  {
+    name: 'CRON_SECRET',
+    required: 'production',
+    validate: (v) => v.length >= 16,
+    errorMessage: 'CRON_SECRET must be at least 16 characters in production',
   },
   // Stripe — TEST MODE ONLY (proof-of-concept card contributions + payouts).
   // All three are optional: the app runs fine without them and falls back to
@@ -126,9 +132,35 @@ export function validateEnvVars(): ValidationResult {
     }
   }
 
+  // Require either RESEND_API_KEY or SMTP credentials (EMAIL_USER + EMAIL_PASSWORD)
+  const hasResend = Boolean(process.env.RESEND_API_KEY);
+  const hasSmtp = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASSWORD);
+  if (!hasResend && !hasSmtp) {
+    errors.push(
+      'Email transport not configured: set RESEND_API_KEY (recommended) or EMAIL_USER and EMAIL_PASSWORD'
+    );
+  }
+
   // Production-specific validations
   if (isProduction) {
-    // Add any production-specific validations here
+    if (
+      process.env.DEMO_ACCOUNT_EMAIL &&
+      process.env.ALLOW_DEMO_BYPASS_IN_PRODUCTION !== 'true'
+    ) {
+      errors.push(
+        'DEMO_ACCOUNT_EMAIL must not be set in production (it bypasses MFA). Unset it, or explicitly set ALLOW_DEMO_BYPASS_IN_PRODUCTION=true for a public demo environment.'
+      );
+    }
+    if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
+      warnings.push(
+        'UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN not set — API rate limiting will fall back to per-instance memory'
+      );
+    }
+    if (!process.env.ADMIN_EMAILS) {
+      warnings.push(
+        'ADMIN_EMAILS not set — no system admin accounts are configured for /admin/support or /api/audit/log'
+      );
+    }
   }
 
   // Development-specific warnings

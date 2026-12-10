@@ -1,24 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ActivityType } from '../../../../types/security';
-import { logServerActivity, getActivityLogs } from '../../../../lib/utils';
-import { getCurrentUser } from '../../../../lib/auth';
-
-function getAdminEmails(): Set<string> {
-  const configuredEmails = (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map(email => email.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (process.env.EMAIL_USER) {
-    configuredEmails.push(process.env.EMAIL_USER.trim().toLowerCase());
-  }
-
-  return new Set(configuredEmails);
-}
-
-function isActivityAdmin(email?: string | null): boolean {
-  return !!email && getAdminEmails().has(email.toLowerCase());
-}
+import { getCurrentUser, isSystemAdmin } from '../../../../lib/auth';
+import { recordActivityLog, fetchActivityLogs } from '../../../../lib/services/activity-log';
 
 export async function POST(request: NextRequest) {
   try {
@@ -40,7 +23,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate activity type
     if (!Object.values(ActivityType).includes(type as ActivityType)) {
       return NextResponse.json(
         { error: 'Invalid activity type' },
@@ -48,23 +30,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Extract IP and location information
-    const ipAddress = request.headers.get('x-forwarded-for') || '127.0.0.1';
+    const ipAddress =
+      request.headers.get('x-real-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      'unknown';
     const userAgent = request.headers.get('user-agent') || '';
-    
-    // Add these to metadata
-    const enhancedMetadata = {
-      ...metadata,
-      ipAddress,
-      userAgent
-    };
 
-    // Log the activity using the server utility
-    const activityLog = logServerActivity(userResult.user._id.toString(), type as ActivityType, enhancedMetadata);
+    const activityLog = await recordActivityLog(
+      userResult.user._id.toString(),
+      type as ActivityType,
+      { ...metadata, ipAddress, userAgent },
+      userResult.user.email
+    );
 
     return NextResponse.json({
       success: true,
-      id: activityLog?.id
+      id: activityLog?.id,
     });
   } catch (error) {
     console.error('Activity log error:', error);
@@ -89,15 +70,15 @@ export async function GET(request: NextRequest) {
     const requestedUserId = searchParams.get('userId');
     const page = parseInt(searchParams.get('page') || '1', 10);
     const limit = parseInt(searchParams.get('limit') || '20', 10);
-    const type = searchParams.get('type') as ActivityType | undefined;
+    const type = (searchParams.get('type') as ActivityType) || undefined;
+
     const currentUserId = userResult.user._id.toString();
-    const userId = isActivityAdmin(userResult.user.email) && requestedUserId
-      ? requestedUserId
-      : currentUserId;
+    const userId =
+      isSystemAdmin(userResult.user.email) && requestedUserId
+        ? requestedUserId
+        : currentUserId;
 
-    // Get logs using the utility function
-    const result = getActivityLogs(userId, page, limit, type);
-
+    const result = await fetchActivityLogs(userId, page, limit, type);
     return NextResponse.json(result);
   } catch (error) {
     console.error('Activity log fetch error:', error);

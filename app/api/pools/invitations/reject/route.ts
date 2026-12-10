@@ -1,71 +1,78 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '../../../auth/[...nextauth]/options';
 import connectToDatabase from '../../../../../lib/db/connect';
 import { PoolInvitation } from '../../../../../lib/db/models/poolInvitation';
+import { getCurrentUser } from '../../../../../lib/auth';
+import { recordActivityLog } from '../../../../../lib/services/activity-log';
+import { ActivityType } from '../../../../../types/security';
 
 /**
  * POST /api/pools/invitations/reject - Reject a pool invitation
  */
 export async function POST(request: NextRequest) {
   try {
-    const session = await getServerSession(authOptions);
-    const body = await request.json();
-    const { invitationCode, reason } = body;
-    
-    if (!session?.user?.id) {
+    const userResult = await getCurrentUser();
+    if (userResult.error) {
       return NextResponse.json(
         { error: 'You must be logged in to reject an invitation' },
-        { status: 401 }
+        { status: userResult.error.status }
       );
     }
-    
-    if (!invitationCode) {
+    const user = userResult.user;
+
+    const body = await request.json();
+    const { invitationCode, reason } = body;
+
+    if (!invitationCode || typeof invitationCode !== 'string') {
       return NextResponse.json(
         { error: 'Invitation code is required' },
         { status: 400 }
       );
     }
-    
+
     await connectToDatabase();
-    
-    // Find valid invitation
+
     const invitation = await PoolInvitation.findValidByCode(invitationCode);
-    
     if (!invitation) {
       return NextResponse.json(
         { error: 'Invalid or expired invitation code' },
         { status: 404 }
       );
     }
-    
-    // Reject the invitation
-    await invitation.reject(reason);
-    
-    // Log activity
-    try {
-      await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/security/activity-log`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: session.user.id,
-          type: 'pool_invitation_rejected',
-          metadata: {
-            poolId: invitation.poolId,
-            invitationId: invitation._id.toString(),
-            reason
-          }
-        })
-      });
-    } catch (error) {
-      console.error('Error logging activity:', error);
+
+    // SECURITY: Shareable invite links cannot be killed by rejecting them, and
+    // personal invitations can only be rejected by the invited email address.
+    if (invitation.email?.includes('@shareable.local')) {
+      return NextResponse.json(
+        { error: 'Shareable invitation links cannot be rejected' },
+        { status: 400 }
+      );
     }
-    
+
+    if (invitation.email?.trim().toLowerCase() !== user.email?.trim().toLowerCase()) {
+      return NextResponse.json(
+        { error: 'You do not have permission to reject this invitation' },
+        { status: 403 }
+      );
+    }
+
+    await invitation.reject(typeof reason === 'string' ? reason : undefined);
+
+    await recordActivityLog(
+      user._id.toString(),
+      ActivityType.PROFILE_UPDATE,
+      {
+        event: 'pool_invitation_rejected',
+        poolId: invitation.poolId,
+        invitationId: invitation._id.toString(),
+        reason: typeof reason === 'string' ? reason : undefined,
+      },
+      user.email
+    );
+
     return NextResponse.json({
       success: true,
-      message: 'Invitation rejected successfully'
+      message: 'Invitation rejected successfully',
     });
-    
   } catch (error) {
     console.error('Error rejecting invitation:', error);
     return NextResponse.json(

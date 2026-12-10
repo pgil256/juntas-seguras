@@ -138,7 +138,7 @@ async function authenticateUser(email: string, password: string) {
 
   await connectToDatabase();
   const UserModel = getUserModel();
-  let user = await UserModel.findOne({ email });
+  let user = await UserModel.findOne({ email: email.trim().toLowerCase() });
 
   if (!user) {
     console.log('[Auth] User not found');
@@ -210,7 +210,12 @@ async function authenticateUser(email: string, password: string) {
       console.error('[Auth] Failed to send email verification code');
       return null;
     }
-  } else if (mfaMethod !== 'app') {
+  } else if (mfaMethod === 'app') {
+    // Mark pendingMfaVerification in DB so session update() cannot clear MFA before TOTP verification
+    await UserModel.findByIdAndUpdate(user._id, {
+      $set: { pendingMfaVerification: true },
+    });
+  } else {
     console.error(`[Auth] Unsupported MFA method configured: ${mfaMethod}`);
     return null;
   }
@@ -379,18 +384,30 @@ export const authOptions: NextAuthOptions = {
           if (oauthResult.mfaEnabled) {
             const mfaMethod = oauthResult.mfaMethod || 'email';
 
+            // Always fail-closed: mark MFA required in both JWT and DB
             token.requiresMfa = true;
             token.mfaMethod = mfaMethod === 'app' || mfaMethod === 'totp' ? 'app' : 'email';
             if (mfaMethod === 'email') {
-              // Send MFA code via email
+              token.mfaMethod = 'email';
               const codeSent = await sendEmailVerificationCode(oauthResult.userId);
               if (codeSent) {
                 console.log(`[JWT] MFA code sent for OAuth user: ${email}`);
               } else {
+                // Ensure pendingMfaVerification is still true even if email failed so user cannot bypass MFA
+                await connectToDatabase();
+                const UserModel = getUserModel();
+                await UserModel.findByIdAndUpdate(oauthResult.userId, {
+                  $set: { pendingMfaVerification: true },
+                });
                 console.error(`[JWT] Failed to send MFA code for OAuth user: ${email}`);
               }
             } else if (mfaMethod === 'app' || mfaMethod === 'totp') {
-              // TOTP/authenticator app - no code to send, user enters from app
+              token.mfaMethod = 'app';
+              await connectToDatabase();
+              const UserModel = getUserModel();
+              await UserModel.findByIdAndUpdate(oauthResult.userId, {
+                $set: { pendingMfaVerification: true },
+              });
               console.log(`[JWT] TOTP MFA required for OAuth user: ${email}`);
             }
           }
@@ -534,42 +551,38 @@ export const authOptions: NextAuthOptions = {
       }
       return session;
     },
-    // Fix redirect logic to be more reliable
+    // Strict same-origin redirect callback (prevents open redirects)
     async redirect({ url, baseUrl }) {
-      console.log('NextAuth redirect called with:', { url, baseUrl });
-
-      // Always allow sign-in page to prevent redirect loops
-      if (url.includes('/auth/signin')) {
-        console.log('Allowing sign-in page access');
-        return url;
-      }
-      
-      // Allow MFA verification pages
-      if (url.includes('/mfa/verify')) {
-        console.log('Allowing MFA verification page', url);
-        return url;
-      }
-      
-      // For other MFA related paths that shouldn't be directly accessed
-      if (url.includes('/auth/mfa') || 
-          (url.includes('/verify') && !url.includes('/mfa/verify')) || 
-          url.includes('/verification') ||
-          url.includes('/two-factor')) {
-        console.log('Redirecting from MFA-related page to proper MFA flow');
-        return `${baseUrl}/mfa/verify`;
-      }
-
-      // For URLs starting with the base URL, use as-is
-      if (url.startsWith(baseUrl)) {
-        return url;
-      }
-      
-      // For relative URLs, prepend baseUrl
-      if (url.startsWith('/')) {
+      // Relative URLs (block protocol-relative //evil.com)
+      if (url.startsWith('/') && !url.startsWith('//')) {
+        if (
+          url.startsWith('/auth/mfa') ||
+          url.startsWith('/verification') ||
+          url.startsWith('/two-factor')
+        ) {
+          return `${baseUrl}/mfa/verify`;
+        }
         return `${baseUrl}${url}`;
       }
-      
-      // Default to dashboard
+
+      // Absolute URLs must match baseUrl origin strictly
+      try {
+        const target = new URL(url);
+        const base = new URL(baseUrl);
+        if (target.origin === base.origin) {
+          if (
+            target.pathname.startsWith('/auth/mfa') ||
+            target.pathname.startsWith('/verification') ||
+            target.pathname.startsWith('/two-factor')
+          ) {
+            return `${baseUrl}/mfa/verify`;
+          }
+          return target.toString();
+        }
+      } catch {
+        // Invalid URL falls through to dashboard
+      }
+
       return `${baseUrl}/dashboard`;
     }
   },

@@ -4,6 +4,9 @@ import connectToDatabase from '../../../../lib/db/connect';
 import { getPaymentModel } from '../../../../lib/db/models/payment';
 import { getPoolModel } from '../../../../lib/db/models/pool';
 import { TransactionType } from '../../../../types/payment';
+import { escapeRegex } from '../../../../lib/auth/pool-access';
+
+const ALLOWED_SORT_FIELDS = new Set(['createdAt', 'amount', 'status', 'type', 'round']);
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -45,7 +48,8 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get('search');
     const startDate = searchParams.get('startDate');
     const endDate = searchParams.get('endDate');
-    const sortBy = searchParams.get('sortBy') || 'createdAt';
+    const rawSortBy = searchParams.get('sortBy') || 'createdAt';
+    const sortBy = ALLOWED_SORT_FIELDS.has(rawSortBy) ? rawSortBy : 'createdAt';
     const sortOrder = searchParams.get('sortOrder') === 'asc' ? 1 : -1;
 
     await connectToDatabase();
@@ -81,20 +85,17 @@ export async function GET(request: NextRequest) {
     }
 
     if (search) {
+      const safeSearch = escapeRegex(search.trim().slice(0, 100));
       filter.$or = [
-        { description: { $regex: search, $options: 'i' } },
-        { member: { $regex: search, $options: 'i' } }
+        { description: { $regex: safeSearch, $options: 'i' } },
+        { member: { $regex: safeSearch, $options: 'i' } }
       ];
     }
 
-    // Get total count for pagination
-    const totalCount = await Payment.countDocuments(filter);
-
-    // Fetch payments with pagination
+    // Fetch matching payments (pagination applied once after merging with legacy pool transactions)
     const payments = await Payment.find(filter)
       .sort({ [sortBy]: sortOrder })
-      .skip((page - 1) * limit)
-      .limit(limit)
+      .limit(500)
       .lean();
 
     // Get unique pool IDs to fetch pool names

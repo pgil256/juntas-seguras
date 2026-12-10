@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import mongoose from 'mongoose';
 import { authOptions } from '../../auth/[...nextauth]/options';
+import { isSystemAdmin } from '../../../../lib/auth';
+import { escapeHtml } from '../../../../lib/auth/pool-access';
+import { sendEmail } from '../../../../lib/email/index';
 import connectToDatabase from '../../../../lib/db/connect';
 import {
   SupportTicket,
@@ -15,7 +18,7 @@ import {
 } from '../../../../types/support';
 
 const supportStaff = [
-  { id: 'staff1', name: 'Support Team', email: process.env.EMAIL_USER || '***REMOVED***' },
+  { id: 'staff1', name: 'Support Team', email: process.env.SUPPORT_EMAIL || process.env.EMAIL_FROM || '' },
 ];
 
 async function getTicketsCollection() {
@@ -29,15 +32,7 @@ async function getTicketsCollection() {
 
 async function isSupportAdmin(): Promise<boolean> {
   const session = await getServerSession(authOptions);
-  const email = session?.user?.email?.toLowerCase();
-  if (!email) return false;
-
-  const adminEmails = (process.env.ADMIN_EMAILS || process.env.EMAIL_USER || '')
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
-
-  return adminEmails.includes(email);
+  return isSystemAdmin(session?.user?.email);
 }
 
 async function getSessionUser() {
@@ -370,15 +365,34 @@ async function sendEmailNotification(params: {
   update?: { field: string; value: unknown };
   response?: unknown;
 }) {
-  if (process.env.NODE_ENV === 'development') {
-    console.log('Email notification would be sent in production:', {
-      type: params.type,
-      ticketId: params.ticket.id,
-      recipient: params.type.includes('support')
-        ? params.ticket.userEmail
-        : process.env.EMAIL_USER || '***REMOVED***',
-    });
-  }
+  try {
+    const supportInbox = process.env.SUPPORT_EMAIL || process.env.EMAIL_FROM || process.env.EMAIL_USER;
+    const recipient = params.type === 'support_response' || params.type === 'new_ticket'
+      ? params.ticket.userEmail
+      : supportInbox;
 
-  return true;
+    if (!recipient) {
+      return false;
+    }
+
+    const safeSubject = escapeHtml(params.ticket.subject);
+    const safeTicketId = escapeHtml(params.ticket.id);
+    const subjectMap: Record<typeof params.type, string> = {
+      new_ticket: `[Ticket ${params.ticket.id}] We received your support request`,
+      ticket_updated: `[Ticket ${params.ticket.id}] Your support ticket was updated`,
+      support_response: `[Ticket ${params.ticket.id}] New reply from Juntas Seguras Support`,
+      user_response: `[Ticket ${params.ticket.id}] New customer reply`,
+    };
+
+    await sendEmail({
+      to: recipient,
+      subject: subjectMap[params.type],
+      text: `Ticket ${params.ticket.id}: ${params.ticket.subject}\nStatus: ${params.ticket.status}`,
+      html: `<p><strong>Ticket:</strong> ${safeTicketId}</p><p><strong>Subject:</strong> ${safeSubject}</p><p><strong>Status:</strong> ${escapeHtml(String(params.ticket.status))}</p>`,
+    });
+    return true;
+  } catch (err) {
+    console.error('[Support] Failed to send ticket notification email:', err);
+    return false;
+  }
 }

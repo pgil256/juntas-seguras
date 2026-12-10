@@ -247,10 +247,12 @@ export default function TwoFactorSetup({ userId, onSetupComplete, onCancel }: Tw
                 <div className="flex flex-col items-center">
                   {setupData?.qrCodeUrl && (
                     <div className="border p-4 rounded-md bg-white mb-4">
-                      {/* In a real app, this would render an actual QR code */}
-                      <div className="w-48 h-48 bg-gray-200 flex items-center justify-center">
-                        <QrCode className="h-24 w-24 text-gray-600" />
-                      </div>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={setupData.qrCodeUrl}
+                        alt="Scan this QR code with your authenticator app"
+                        className="w-48 h-48 object-contain"
+                      />
                     </div>
                   )}
 
@@ -344,7 +346,15 @@ export default function TwoFactorSetup({ userId, onSetupComplete, onCancel }: Tw
                     />
                   </div>
                   <p className="text-xs text-gray-500 mt-2">
-                    Didn't receive a code? <a href="#" className="text-blue-600 hover:underline">Resend code</a>
+                    Didn&apos;t receive a code?{' '}
+                    <button
+                      type="button"
+                      onClick={startSetup}
+                      disabled={loading}
+                      className="text-blue-600 hover:underline disabled:opacity-50"
+                    >
+                      Resend code
+                    </button>
                   </p>
                 </div>
 

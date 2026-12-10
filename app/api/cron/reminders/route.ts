@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getPendingReminders, getReminderStats } from '../../../../lib/reminders/scheduler';
 import { processReminders, retryFailedReminders } from '../../../../lib/reminders/sender';
@@ -22,11 +23,18 @@ import { processReminders, retryFailedReminders } from '../../../../lib/reminder
  * - External: Call with Authorization header containing CRON_SECRET
  */
 
-// Verify cron secret for security
+function timingSafeMatch(provided: string | null, expected: string): boolean {
+  if (!provided) return false;
+  const bufA = Buffer.from(provided, 'utf8');
+  const bufB = Buffer.from(expected, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+// Verify cron secret for security using constant-time comparison
 function verifyCronSecret(request: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET;
 
-  // If no secret is configured, allow in development only
   if (!cronSecret) {
     if (process.env.NODE_ENV === 'development') {
       console.warn('[Cron] No CRON_SECRET configured - allowing request in development');
@@ -35,15 +43,13 @@ function verifyCronSecret(request: NextRequest): boolean {
     return false;
   }
 
-  // Check Authorization header
   const authHeader = request.headers.get('authorization');
-  if (authHeader === `Bearer ${cronSecret}`) {
+  if (timingSafeMatch(authHeader, `Bearer ${cronSecret}`)) {
     return true;
   }
 
-  // Check Vercel cron header (for Vercel Cron Jobs)
   const vercelCronHeader = request.headers.get('x-vercel-cron');
-  if (vercelCronHeader === cronSecret) {
+  if (timingSafeMatch(vercelCronHeader, cronSecret)) {
     return true;
   }
 

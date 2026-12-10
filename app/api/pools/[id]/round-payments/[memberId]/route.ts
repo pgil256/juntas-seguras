@@ -4,6 +4,7 @@ import { Pool } from '../../../../../../lib/db/models/pool';
 import { User } from '../../../../../../lib/db/models/user';
 import { PoolMemberRole } from '../../../../../../types/pool';
 import { getCurrentUser } from '../../../../../../lib/auth';
+import { findPoolById, poolIdFilter } from '../../../../../../lib/auth/pool-access';
 import { createNotification } from '../../../../../../lib/services/notifications';
 
 interface Params {
@@ -30,9 +31,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -89,9 +88,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -296,7 +293,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     }
 
     const updatedPool = await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      poolIdFilter(id),
       { $set: updateData },
       { new: true }
     );

@@ -67,34 +67,35 @@ function paginateResults<T>(items: T[], page: number, limit: number): {
   return { paginatedItems, pagination };
 }
 
+function getNestedValue(obj: Record<string, any>, path: string): any {
+  return path.split('.').reduce((acc, part) => (acc != null ? acc[part] : undefined), obj);
+}
+
 /**
- * Sort search results based on field and direction
+ * Sort search results based on field (supports dot-paths like 'metadata.date') and direction
  */
 function sortResults<T extends Record<string, any>>(items: T[], field: string, direction: 'asc' | 'desc' = 'asc'): T[] {
   return [...items].sort((a, b) => {
-    if (a[field] === undefined || b[field] === undefined) return 0;
-    
-    // Handle string comparison
-    if (typeof a[field] === 'string' && typeof b[field] === 'string') {
-      return direction === 'asc' 
-        ? a[field].localeCompare(b[field])
-        : b[field].localeCompare(a[field]);
-    }
-    
-    // Handle number comparison
-    if (typeof a[field] === 'number' && typeof b[field] === 'number') {
+    const valA = getNestedValue(a, field);
+    const valB = getNestedValue(b, field);
+    if (valA === undefined || valB === undefined) return 0;
+
+    if (typeof valA === 'string' && typeof valB === 'string') {
       return direction === 'asc'
-        ? a[field] - b[field]
-        : b[field] - a[field];
+        ? valA.localeCompare(valB)
+        : valB.localeCompare(valA);
     }
-    
-    // Handle date comparison
-    if (a[field] instanceof Date && b[field] instanceof Date) {
+
+    if (typeof valA === 'number' && typeof valB === 'number') {
+      return direction === 'asc' ? valA - valB : valB - valA;
+    }
+
+    if (valA instanceof Date && valB instanceof Date) {
       return direction === 'asc'
-        ? a[field].getTime() - b[field].getTime()
-        : b[field].getTime() - a[field].getTime();
+        ? valA.getTime() - valB.getTime()
+        : valB.getTime() - valA.getTime();
     }
-    
+
     return 0;
   });
 }

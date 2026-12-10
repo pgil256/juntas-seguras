@@ -61,6 +61,11 @@ describe('Environment Variable Validation', () => {
       process.env.EMAIL_FROM = 'noreply@example.com';
       process.env.STRIPE_WEBHOOK_SECRET = 'whsec_123';
       process.env.NEXT_PUBLIC_APP_URL = 'https://example.com';
+      process.env.CRON_SECRET = 'prod-cron-secret-1234567890';
+      process.env.UPSTASH_REDIS_REST_URL = 'https://example.upstash.io';
+      process.env.UPSTASH_REDIS_REST_TOKEN = 'upstash-test-token';
+      process.env.ADMIN_EMAILS = 'admin@example.com';
+      delete process.env.DEMO_ACCOUNT_EMAIL;
     };
 
     describe('when all required env vars are set', () => {
@@ -123,26 +128,44 @@ describe('Environment Variable Validation', () => {
         expect(result.errors).toContain('Missing required environment variable: NEXTAUTH_SECRET');
       });
 
-      it('should return error for missing EMAIL_USER', () => {
+      it('should return error when neither RESEND_API_KEY nor EMAIL_USER is set', () => {
         process.env.NODE_ENV = 'development';
         setAllRequiredEnvVars();
         delete process.env.EMAIL_USER;
+        delete process.env.RESEND_API_KEY;
 
         const result = validateEnvVars();
 
         expect(result.valid).toBe(false);
-        expect(result.errors).toContain('Missing required environment variable: EMAIL_USER');
+        expect(result.errors).toContain(
+          'Email transport not configured: set RESEND_API_KEY (recommended) or EMAIL_USER and EMAIL_PASSWORD'
+        );
       });
 
-      it('should return error for missing EMAIL_PASSWORD', () => {
+      it('should return error when neither RESEND_API_KEY nor EMAIL_PASSWORD is set', () => {
         process.env.NODE_ENV = 'development';
         setAllRequiredEnvVars();
         delete process.env.EMAIL_PASSWORD;
+        delete process.env.RESEND_API_KEY;
 
         const result = validateEnvVars();
 
         expect(result.valid).toBe(false);
-        expect(result.errors).toContain('Missing required environment variable: EMAIL_PASSWORD');
+        expect(result.errors).toContain(
+          'Email transport not configured: set RESEND_API_KEY (recommended) or EMAIL_USER and EMAIL_PASSWORD'
+        );
+      });
+
+      it('should accept RESEND_API_KEY as a valid email transport without SMTP credentials', () => {
+        process.env.NODE_ENV = 'development';
+        setAllRequiredEnvVars();
+        delete process.env.EMAIL_USER;
+        delete process.env.EMAIL_PASSWORD;
+        process.env.RESEND_API_KEY = 're_test_12345';
+
+        const result = validateEnvVars();
+
+        expect(result.valid).toBe(true);
       });
 
       // Stripe Identity/KYC is scaffolded (work in progress), so its keys are

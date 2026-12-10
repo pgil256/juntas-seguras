@@ -11,6 +11,7 @@ import { Pool } from '../../../../../lib/db/models/pool';
 import { PoolMemberRole } from '../../../../../types/pool';
 import { decodeQRFromBase64 } from '../../../../../lib/payments/qr-decode';
 import { getCurrentUser } from '../../../../../lib/auth';
+import { findPoolById, poolIdFilter } from '../../../../../lib/auth/pool-access';
 
 interface Params {
   params: Promise<{ id: string }>;
@@ -36,9 +37,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -110,9 +109,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -158,7 +155,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     };
 
     const updatedPool = await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      poolIdFilter(id),
       {
         $set: {
           'adminPaymentMethods.zelleQR': zelleQRData,
@@ -208,9 +205,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
 
     await connectToDatabase();
 
-    const pool = await Pool.findOne({
-      $or: [{ id }, { _id: id }],
-    });
+    const pool = await findPoolById(id);
 
     if (!pool) {
       return NextResponse.json({ error: 'Pool not found' }, { status: 404 });
@@ -238,7 +233,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
     }
 
     await Pool.findOneAndUpdate(
-      { $or: [{ id }, { _id: id }] },
+      poolIdFilter(id),
       {
         $unset: { 'adminPaymentMethods.zelleQR': 1 },
         $set: { 'adminPaymentMethods.updatedAt': new Date() },
