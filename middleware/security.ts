@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 const PUBLIC_CACHEABLE_PATHS = [
   '/',
+  '/case-study',
   '/privacy',
   '/terms',
   '/help',

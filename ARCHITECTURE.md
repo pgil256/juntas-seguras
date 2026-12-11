@@ -1,37 +1,39 @@
 # Architecture
 
-How Juntas Seguras is put together: the request path, the authentication/MFA flow, the pool contribution/payout (escrow) lifecycle, and the data model.
+How Juntas Seguras is designed and operated: request flow, defense-in-depth authentication and MFA, the zero-custody round ledger state machine, data modeling, and self-hosted production operations.
 
-## Stack at a glance
+## Stack at a Glance
 
 | Concern | Choice |
-|---------|--------|
+|---|---|
 | Framework | Next.js 15 (App Router), React 18, TypeScript |
-| API | Route Handlers in `app/api/**` (60 endpoints) |
-| Data | MongoDB + Mongoose (12 models) |
-| Auth | NextAuth.js v4 (JWT), mandatory MFA (email or TOTP), Google/Microsoft OAuth |
-| Cross-cutting | `middleware.ts` (auth gate, MFA gate, security headers, rate limiting), `instrumentation.ts` (env validation at boot) |
-| Payments | Manual method tracking (Venmo/PayPal/Zelle/Cash App) + escrow tracking, deep links & Zelle QR; Stripe Identity KYC *scaffolded* |
-| Email | Nodemailer + Gmail SMTP |
-| Hosting | Vercel + MongoDB Atlas |
+| API | 64 Route Handler files in `app/api/**` |
+| Data | MongoDB + Mongoose ODM (13 models) |
+| Auth & MFA | NextAuth.js v4 (JWT), mandatory email/TOTP MFA, Google & Microsoft OAuth |
+| Edge & Security | `middleware.ts` (auth/MFA gate, security headers, private cache control, rate limiting), `instrumentation.ts` (startup env validation) |
+| Payments Model | Zero-custody P2P coordination (Zelle QR decoding, Venmo, Cash App, PayPal deep links) + two-step ledger (`member_confirmed` → `admin_verified` → atomic `paid`) |
+| Email | Pluggable Resend REST API (`RESEND_API_KEY`) or Nodemailer SMTP |
+| Rate Limiting | Bounded in-memory limiter (single-instance homelab) or Upstash Redis REST API (multi-instance/serverless) |
+| Hosting & Ops | Self-hosted Linux (Docker Compose MongoDB, systemd Next.js service, daily systemd reminder timer, nightly `mongodump` backups, `/api/health` probe); also deployable on Vercel |
 
-## Request flow
+## Request Flow
 
-Every request passes through `middleware.ts` before hitting a page or route handler. Protected routes require a valid session **and** a completed MFA challenge; API handlers resolve the user via `getCurrentUser()` and talk to MongoDB through a cached Mongoose connection.
+Every request passes through `middleware.ts` before reaching a page or API handler. Public routes are explicitly allowlisted; protected routes require both a valid JWT and a completed MFA challenge. API handlers also re-verify session MFA status and pool-level RBAC (`lib/auth.ts` and `lib/auth/pool-access.ts`) so authorization never depends solely on middleware.
 
 ```mermaid
 flowchart TD
-    Browser["Browser (React / App Router pages)"]
-    MW["middleware.ts<br/>auth gate · MFA gate · security headers · rate limiting"]
-    Pages["Server components & pages<br/>app/**"]
-    API["Route handlers<br/>app/api/** (60 endpoints)"]
-    Auth["getCurrentUser() / NextAuth<br/>lib/auth.ts"]
-    Services["Services<br/>MFA · notifications · reminders · email · payments"]
-    DB[("MongoDB Atlas<br/>via Mongoose (cached connection)")]
-    Email["Gmail SMTP<br/>(Nodemailer)"]
-    Cron["Vercel Cron → /api/cron/reminders"]
+    Browser["Browser (React / App Router)"]
+    MW["middleware.ts<br/>Auth + MFA gate · Security headers · Private cache control · Rate limit"]
+    Pages["App Router Pages<br/>app/**"]
+    API["Route Handlers<br/>app/api/** (64 files)"]
+    Auth["getCurrentUser() + pool-access.ts<br/>MFA enforcement · Pool member/admin RBAC"]
+    Services["Domain Services<br/>MFA · Activity Log · Notifications · Reminders · Email"]
+    DB[("MongoDB (Docker)<br/>13 Mongoose models")]
+    Email["Resend API / SMTP"]
+    Timer["systemd Timer / Cron<br/>GET /api/cron/reminders (CRON_SECRET)"]
+    Health["Uptime Probe<br/>GET /api/health"]
 
-    Browser -->|HTTP| MW
+    Browser -->|HTTPS| MW
     MW --> Pages
     MW --> API
     API --> Auth
@@ -39,106 +41,105 @@ flowchart TD
     API --> Services
     Services --> DB
     Services --> Email
-    Cron --> API
+    Timer --> API
+    Health --> API
     Pages --> API
 
-    Boot["instrumentation.ts<br/>validateEnvVarsOrThrow() at startup"] -.->|guards boot| API
+    Boot["instrumentation.ts<br/>validateEnvVarsOrThrow() at startup"] -.->|fails fast on bad config| API
 ```
 
-## Authentication & MFA
+## Authentication & Defense-in-Depth MFA
 
-MFA is mandatory. Credentials sign-in verifies the password, then issues a short-lived, unverified session and challenges for an MFA code (email by default, or TOTP). Only after MFA succeeds does `middleware.ts` treat the session as fully authenticated. OAuth (Google / Microsoft) users are resolved by email, which is why `getCurrentUser()` includes an email fallback for non-ObjectId provider IDs.
+MFA is mandatory for every user (both credentials and OAuth). Sign-in issues a pending-MFA JWT with a unique `mfaChallengeId`, and neither middleware nor `getCurrentUser()` allows access to protected APIs until the challenge is cryptographically verified.
+
+- Email codes are generated with `crypto.randomInt` and verified with `crypto.timingSafeEqual`.
+- Brute-force lockout (`>= 5` failures in 10 minutes) is enforced **before** code comparison.
+- TOTP enrollment writes to `pendingTotpSecret` until verified so an abandoned setup never locks out an existing factor.
+- Redirects strictly enforce same-origin matching against `baseUrl`.
 
 ```mermaid
 sequenceDiagram
     participant U as User
     participant App as Next.js (NextAuth)
-    participant DB as MongoDB (User)
-    participant Mail as Gmail SMTP
+    participant DB as MongoDB (User + MfaSessionVerification)
+    participant Mail as Resend / SMTP
 
-    U->>App: Register (email, password)
-    App->>DB: Create user (hashed pw), unverified
-    App->>Mail: Send email verification code
-    U->>App: Verify email code
-    App->>DB: Mark email verified
-
-    U->>App: Sign in (credentials or OAuth)
-    App->>DB: Validate credentials / resolve OAuth user
-    App-->>U: Session issued, MFA required
-    App->>Mail: Send MFA code (email MFA) 
-    Note over U,App: or user enters TOTP from authenticator app
-    U->>App: Submit MFA / TOTP code
-    App->>DB: Verify code (lib/services/mfa.ts)
-    App-->>U: MFA satisfied → full session (JWT)
-    Note over App: middleware.ts enforces auth + MFA on protected routes
+    U->>App: Sign in (credentials or Google/Microsoft OAuth)
+    App->>DB: Validate credentials / resolve OAuth user & set pendingMfaVerification
+    App-->>U: JWT issued with requiresMfa=true + mfaChallengeId
+    App->>Mail: Send 6-digit code (crypto.randomInt) if email MFA
+    Note over U,App: Or user enters 6-digit code from TOTP authenticator app
+    U->>App: POST /api/auth/verify-mfa
+    App->>DB: Enforce lockout -> verify code (timingSafeEqual / speakeasy) -> record challenge verification
+    U->>App: Session update()
+    App->>DB: Confirm verified mfaChallengeId
+    App-->>U: JWT refreshed with requiresMfa=false
 ```
 
-## Pool contribution & payout (escrow) lifecycle
+## Zero-Custody Round & Payout State Machine
 
-A pool is a rotating savings circle. Each round, every member contributes a fixed amount; one member receives the full pot. Juntas Seguras does **not** move money — members pay the admin through their chosen app (Venmo/Zelle/PayPal/Cash App), and the app **tracks and confirms** each contribution, holding the round in "escrow" until all contributions are in, then recording the payout to that round's recipient.
+Juntas Seguras intentionally never stores credit card numbers, bank routing/account numbers, or user funds (raw card/bank ingestion is rejected with `400` in `/api/payments/methods`). Instead, members transfer money directly via Zelle, Venmo, Cash App, or PayPal, and the platform coordinates a two-step ledger with atomic round transitions:
+
+- Regular members marking a manual payment transition to `member_confirmed` (not self-verified); pool admins verify receipt to `admin_verified`.
+- Verified/paid contributions cannot be undone by non-admins.
+- Confirming a payout (`POST /api/pools/[id]/round-payout`) and advancing rounds (`PUT /api/pools/[id]/round-payout`) execute atomic `Pool.findOneAndUpdate` filters guarded on `(currentRound, currentRoundPayoutStatus)` to prevent concurrent double-payouts or double-advances.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Draft: Admin creates pool
-    Draft --> Open: Invite & add members (1–20)
-    Open --> RoundActive: Start cycle
+    [*] --> Open: Admin creates pool ($1-$10,000, 2-20 members)
+    Open --> Collecting: Round opens (pending_collection)
 
-    RoundActive --> Collecting: Round opens
-    Collecting --> Collecting: Member pays admin (manual)<br/>admin confirms contribution
-    Collecting --> Escrowed: All contributions confirmed
-    Escrowed --> PaidOut: Admin records payout to round recipient
-    PaidOut --> RoundActive: Next round (rotate recipient)
-    PaidOut --> Completed: Every member has received a payout
+    Collecting --> MemberReported: Member pays off-platform & confirms (member_confirmed)
+    MemberReported --> Verified: Admin verifies receipt (admin_verified)
+    Verified --> ReadyToPay: All members verified (ready_to_pay)
+
+    ReadyToPay --> Paid: Admin records P2P payout (atomic guard on round + ready_to_pay)
+    Paid --> Collecting: Admin advances round (atomic guard on round + paid)
+    Paid --> Completed: Final round paid
     Completed --> [*]
 ```
 
-## Data model
+## Data Model
 
-Twelve Mongoose models (`lib/db/models/`). `Pool` is the aggregate root: it embeds members and transactions and is referenced by payments, invitations, discussions, and reminders. Messaging exists in two forms — pool-wide `Message` (chat) and threaded `Discussion` (with `@mentions` and read receipts).
+Thirteen Mongoose models (`lib/db/models/`):
 
 ```mermaid
 erDiagram
-    User ||--o{ Pool : "owns / is member of"
-    User ||--o{ Payment : makes
-    User ||--o{ NotificationPreference : has
+    User ||--o{ Pool : "creates / participates"
+    User ||--o{ Payment : records
     User ||--o{ AuditLog : generates
+    User ||--o{ MfaSessionVerification : verifies
+    User ||--o{ NotificationPreference : configures
 
-    Pool ||--o{ Payment : records
+    Pool ||--o{ Payment : tracks
     Pool ||--o{ PoolInvitation : issues
     Pool ||--o{ Reminder : schedules
-    Pool ||--o{ Message : "pool-wide chat"
-    Pool ||--o{ Discussion : "threaded discussions"
-    Pool ||--o{ DirectMessage : "member-to-member"
+    Pool ||--o{ Message : "group chat"
+    Pool ||--o{ Discussion : "threaded posts"
+    Pool ||--o{ DirectMessage : "1:1 messages"
 
     Discussion ||--o{ DiscussionMention : contains
     Discussion ||--o{ DiscussionReadReceipt : tracks
 ```
 
-| Model | Role |
-|-------|------|
-| `User` | Accounts, auth, MFA, identity-verification state |
-| `Pool` | Pool config, embedded members & transactions (aggregate root) |
-| `Payment` | Payment records |
-| `PoolInvitation` | Member invitations |
-| `Message` | Pool-wide chat (older channel, still active) |
-| `DirectMessage` | Member-to-member DMs |
-| `Discussion` | Threaded discussions |
+| Model | Purpose |
+|---|---|
+| `User` | Accounts, credentials/OAuth, mandatory MFA state, P2P payout handles |
+| `MfaSessionVerification` | Server-side verification records binding MFA challenges to sessions |
+| `Pool` | Savings pool configuration, members, round ledger, embedded transactions |
+| `Payment` | Payment & release records with audit linkage |
+| `PoolInvitation` | Email-bound and shareable invitations with expiry |
+| `Message` | Pool-wide group chat |
+| `DirectMessage` | Private 1:1 member messages scoped to a pool |
+| `Discussion` | Threaded pool discussions and announcements |
 | `DiscussionMention` | `@mentions` within discussions |
-| `DiscussionReadReceipt` | Per-user read state for discussions |
-| `AuditLog` | Comprehensive audit trail |
-| `Reminder` | Scheduled payment reminders |
-| `NotificationPreference` | Per-user notification settings |
+| `DiscussionReadReceipt` | Per-user discussion read state |
+| `AuditLog` | Persistent security activity and financial audit trail |
+| `Reminder` | Scheduled and sent payment reminders |
+| `NotificationPreference` | Per-user notification preferences |
 
-## Cross-cutting concerns
+## Operations & Key Trade-Offs
 
-- **`middleware.ts`** — gates protected routes on auth + MFA, applies security headers (CSP, HSTS), and rate-limits sensitive endpoints.
-- **`instrumentation.ts`** — runs `validateEnvVarsOrThrow()` at server boot so the app fails fast on misconfiguration (`lib/validation.ts`).
-- **Connection caching** — `lib/db/connect.ts` memoizes the Mongoose connection on `global` to survive serverless cold starts (smaller pool on Vercel/Lambda).
-- **Auditing** — important actions write to `AuditLog` for traceability.
-- **Reminders** — `lib/reminders/` + `/api/cron/reminders` (invoked by Vercel Cron, protected by `CRON_SECRET`) send payment reminders; email + in-app today, SMS/web-push are stubbed.
-
-## Notable trade-offs
-
-- **Manual payments over a processor integration.** Real ROSCAs run on trust and existing peer-to-peer apps; tracking-and-confirming avoids holding funds, PCI scope, and money-transmitter concerns. The cost is that settlement is out-of-band, so the admin confirms receipt.
-- **JWT sessions.** Stateless sessions fit Vercel's serverless model; the trade-off is revocation is coarser than server-side sessions, mitigated by short lifetimes and the MFA gate.
-- **Stripe Identity scaffolded, not wired.** The UI/route/hook exist but `/api/identity/verification` returns `501`; KYC is a roadmap item rather than a claimed feature.
+- **Self-hosted production ops:** Runs behind HTTPS on Linux (`juntas-seguras.service` via systemd), Dockerized MongoDB bound to `127.0.0.1:27017`, a daily `juntas-seguras-reminders.timer` calling `/api/cron/reminders` with `CRON_SECRET`, automated nightly `mongodump` backups, and `/api/health` checking MongoDB connectivity and latency.
+- **Zero-custody P2P over card processing:** Real community ROSCAs rely on existing P2P apps; keeping settlement off-platform avoids PCI-DSS scope, platform fees, and money-transmitter licensing while delivering transparent tracking and accountability.
+- **Production fail-closed startup:** `instrumentation.ts` runs `validateEnvVarsOrThrow()` on boot — requiring `CRON_SECRET`, valid email transport (Resend or SMTP), and blocking `DEMO_ACCOUNT_EMAIL` in production so MFA bypasses cannot be accidentally deployed.

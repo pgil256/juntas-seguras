@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import CaseStudyPage from "@/app/case-study/page";
 import LandingPage from "@/app/page";
 
 describe("public marketing pages", () => {
@@ -27,5 +28,17 @@ describe("public marketing pages", () => {
       "aria-expanded",
       "true",
     );
+  });
+
+  it("documents architecture, security boundaries, and self-hosted operations in the case study", () => {
+    render(<CaseStudyPage />);
+
+    expect(
+      screen.getByRole("heading", { name: /designing trust into community finance/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Zero-custody P2P scope/i)).toBeInTheDocument();
+    expect(screen.getByText("64")).toBeInTheDocument();
+    expect(screen.getByText("97")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /view source on github/i }).length).toBeGreaterThan(0);
   });
 });

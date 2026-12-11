@@ -11,6 +11,7 @@ const publicPageRoutes = [
   '/auth/error',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/case-study',
   '/help',
   '/help/documentation',
   '/help/contact',
